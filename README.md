@@ -31,4 +31,5 @@ Inputs:
 TODO:
     Figure out what random procedecure to use
     include seed/settings in map, maybe about room
+    use temporary directories for the build, and clean them up
     

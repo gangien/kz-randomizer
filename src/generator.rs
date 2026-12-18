@@ -1,7 +1,7 @@
 use crate::geometry::{Dimension, Point};
 use crate::level::{Block, BlockType, Level, SpawnPoint, TeleportDestination, TeleportTrigger};
 use crate::rng::{Rng, SplitMix64};
-use crate::jump_generators::basic_generator::BasicGenerator;
+use crate::jump_generators::wander_generator::WanderGenerator;
 use crate::jump_generators::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 
 pub struct Segment {
@@ -12,7 +12,7 @@ pub struct Segment {
 }
 
 const SEGMENT_UNIT: i32 = 512;
-const WALL_THICKNESS: i32 = 32;
+pub(crate) const WALL_THICKNESS: i32 = 32;
 const STARTING_POINT: Point = Point { x: -SEGMENT_UNIT, y: -SEGMENT_UNIT, z: -SEGMENT_UNIT };
 
 pub struct SegmentDimension {
@@ -70,7 +70,7 @@ impl MapGenerator {
             d: 1,
         });
 
-        let mut gene = BasicGenerator{};
+        let mut gene = WanderGenerator;
         let mut ctx = JumpContext {
             rng: self.rng.as_mut(),
             segment: &self.segments[0],
