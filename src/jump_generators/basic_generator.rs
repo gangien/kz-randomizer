@@ -1,4 +1,5 @@
-use crate::{Block, BlockType, Dimension, Point};
+use crate::geometry::{Dimension, Point};
+use crate::level::{Block, BlockType};
 use crate::rng::Rng;
 use super::jump_generator::{JumpContext, JumpGenerator};
 

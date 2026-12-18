@@ -1,4 +1,5 @@
-use crate::{Block, BlockType, Dimension, Level, Point, SpawnPoint, TeleportDestination, TeleportTrigger};
+use crate::geometry::{Dimension, Point};
+use crate::level::{Block, BlockType, Level, SpawnPoint, TeleportDestination, TeleportTrigger};
 use crate::rng::{Rng, SplitMix64};
 use crate::jump_generators::basic_generator::BasicGenerator;
 use crate::jump_generators::jump_generator::{JumpContext, JumpGenerator};

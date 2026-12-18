@@ -1,6 +1,6 @@
 use crate::generator::Segment;
 use crate::rng::Rng;
-use crate::Level;
+use crate::level::Level;
 
 pub struct JumpContext<'a> {
     pub rng: &'a mut dyn Rng,
