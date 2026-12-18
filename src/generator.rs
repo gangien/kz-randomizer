@@ -34,7 +34,7 @@ pub struct MapGenerator {
 }
 
 impl MapGenerator {
-    pub fn new(seed: String) -> MapGenerator {
+    pub fn new(seed: u64) -> MapGenerator {
 
         MapGenerator{
             rng: Box::new(SplitMix64::new(seed)),

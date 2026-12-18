@@ -68,6 +68,9 @@ impl InputSettings {
     }
 
     pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
+        if b.len() < 32 {
+            return Err(format!("settings string is too short: {} bytes, expected 32", b.len()));
+        }
 
         let read_u32 = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
         let read_u8 = |at: usize| b[at];

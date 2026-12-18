@@ -1,70 +1,59 @@
+// Command-line front end: reads the arguments into a BuildRequest and runs the pipeline.
 use std::env;
+use std::process::ExitCode;
 
-use kz_randomizer::compile::create_bsp;
-use kz_randomizer::config::Config;
-use kz_randomizer::generator::MapGenerator;
-use kz_randomizer::settings::InputSettings;
+use kz_randomizer::pipeline::{build_map, BuildRequest};
 
-fn main() {
-    let config = match Config::init() {
-        Ok(config) => config,
+fn main() -> ExitCode {
+    let request = match parse_args(env::args().skip(1)) {   // skip the program path
+        Ok(request) => request,
         Err(e) => {
             eprintln!("{e}");
-            return;
+            return ExitCode::FAILURE;
         }
     };
 
-    let args: Vec<String> = env::args().collect();
+    match build_map(&request) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
-    let mut iter = args.iter().skip(1);     // skip the program path
-    let mut settingsStr = "";
-    let mut seed = "";
-    let mut outputPattern = "";
-    while let Some(arg) = iter.next() {
+fn parse_args(mut args: impl Iterator<Item = String>) -> Result<BuildRequest, String> {
+    let mut settingsStr = String::new();
+    let mut seed = String::new();
+    let mut outputPattern = String::new();
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--settings" => {
-                let value = iter.next();
+                let value = args.next();
                 println!("settingsStr = {:?}", value);
-                settingsStr = value.unwrap();
+                settingsStr = value.ok_or("--settings needs a value")?;
             }
             "--seed" => {
-                let value = iter.next();     // step forward: take the next element
+                let value = args.next();     // step forward: take the next element
                 println!("seed = {:?}", value);
-                seed = value.unwrap();
+                seed = value.ok_or("--seed needs a value")?;
             }
             "--output" => {
-                let value = iter.next();
+                let value = args.next();
                 println!("output = {:?}", value);
-                outputPattern = value.unwrap();
+                outputPattern = value.ok_or("--output needs a value")?;
             }
             other => println!("unknown argument: {other}"),
         }
     }
-    if(settingsStr == "") {
-        eprintln!("no settings specified");
-        return;
+    if settingsStr.is_empty() {
+        return Err("no settings specified".to_string());
     }
-    if(seed == "") {
-        eprintln!("no seed");
-        return;
+    if seed.is_empty() {
+        return Err("no seed".to_string());
     }
-    if(outputPattern == "") {
-        eprintln!("no output");
-        return;
+    if outputPattern.is_empty() {
+        return Err("no output".to_string());
     }
-    let settingResult = InputSettings::from_base64(settingsStr);
-    if(settingResult.is_err()) {
-        eprintln!("{}", settingResult.unwrap_err());
-        return;
-    }
-    let settings = settingResult.unwrap();
-
-    println!("settings = {:?}", settings);
-
-    let mut generator = MapGenerator::new(String::from(seed));
-    let level = generator.generate_map();
-
-    level.to_map_file(config.map_dir.join("out.map")).unwrap();
-
-    create_bsp().expect("TODO: panic message");
+    Ok(BuildRequest { settings: settingsStr, seed, output: outputPattern })
 }

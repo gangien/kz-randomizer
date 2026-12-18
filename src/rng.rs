@@ -1,5 +1,5 @@
 pub trait Rng {
-    fn next_u64(&mut self) -> u64;                  // the only method each generator must write
+    fn next_u64(&mut self) -> u64;
 
     fn range(&mut self, lo: i32, hi: i32) -> i32 {
         let span = (hi - lo + 1) as u64;
@@ -18,14 +18,8 @@ pub trait Rng {
 pub struct SplitMix64 { state: u64 }
 
 impl SplitMix64 {
-    pub fn new(seed: String) -> SplitMix64 {
-        let seedu64: u64 = match seed.parse() {
-            Ok(n) => n,
-            Err(_) => {
-                panic!("bad seed: {}", seed);
-            }
-        };
-        SplitMix64 { state: seedu64 }
+    pub fn new(seed: u64) -> SplitMix64 {
+        SplitMix64 { state: seed }
     }
 }
 

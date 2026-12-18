@@ -4,7 +4,8 @@ use std::process::Command;
 
 use crate::config::Config;
 
-pub fn create_bsp() -> Result<(), Box<dyn std::error::Error>> {
+// The error is Send + Sync so a UI can run the compile on a background thread.
+pub fn create_bsp() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let steps: [(&str, &[&str]); 4] = [
         ("sdHLCSG_x64.exe", &["-wadinclude", "kz_randomizer"]),
         ("sdHLBSP_x64.exe", &[]),

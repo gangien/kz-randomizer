@@ -450,7 +450,7 @@ mod tests {
 
     /// The segment the map generator builds.
     fn segment() -> Segment {
-        let mut map = MapGenerator::new(String::from("0"));
+        let mut map = MapGenerator::new(0);
         map.generate_map();
         map.segments.remove(0)
     }
@@ -459,7 +459,7 @@ mod tests {
     fn paths(course: &Course) -> Vec<Vec<Platform>> {
         (0..SEEDS)
             .map(|seed| {
-                let mut rng = SplitMix64::new(seed.to_string());
+                let mut rng = SplitMix64::new(seed);
                 (0..ATTEMPTS)
                     .find_map(|_| course.wander(&mut rng))
                     .unwrap_or_else(|| panic!("no path for seed {seed}"))
