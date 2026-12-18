@@ -2,7 +2,7 @@ use crate::geometry::{Dimension, Point};
 use crate::level::{Block, BlockType, Level, SpawnPoint, TeleportDestination, TeleportTrigger};
 use crate::rng::{Rng, SplitMix64};
 use crate::jump_generators::basic_generator::BasicGenerator;
-use crate::jump_generators::jump_generator::{JumpContext, JumpGenerator};
+use crate::jump_generators::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 
 pub struct Segment {
     pub(crate) origin: Point,
@@ -75,6 +75,7 @@ impl MapGenerator {
             rng: self.rng.as_mut(),
             segment: &self.segments[0],
             level: &mut level,
+            jump_rules: &JumpRules::cs16(),
         };
 
         gene.generate_jumps(&mut ctx);

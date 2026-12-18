@@ -1,15 +1,9 @@
 use crate::geometry::{Dimension, Point};
 use crate::level::{Block, BlockType};
 use crate::rng::Rng;
-use super::jump_generator::{JumpContext, JumpGenerator};
+use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 
-// GoldSrc movement
-const GRAVITY: f64 = 800.0;
-const JUMP_SPEED: f64 = 268.3;     // sqrt(2 * 800 * 45)
-const AIR_SPEED: f64 = 250.0;      // knife/usp speed, no strafe gain assumed
-const PLAYER_WIDTH: i32 = 32;
-const PLAYER_HEIGHT: i32 = 72;
-const JUMP_HEIGHT: i32 = 45;
+// Movement values (gravity, jump speed, player size...) come from ctx.jump_rules.
 
 // Layout
 const WALL_THICKNESS: i32 = 32;
@@ -28,6 +22,7 @@ pub struct BasicGenerator;
 impl JumpGenerator for BasicGenerator {
     fn generate_jumps(&mut self, ctx: &mut JumpContext) {
         let seg = ctx.segment;
+        let rules = ctx.jump_rules;
 
         // The path runs along a rectangle inset from the walls, so blocks hug the walls.
         let inset = WALL_THICKNESS + WALL_CLEARANCE + MAX_SIZE / 2;
@@ -44,8 +39,9 @@ impl JumpGenerator for BasicGenerator {
         // The end block only needs room to stand, so it can go higher than the rest.
         let floor_top = seg.origin.z + WALL_THICKNESS;
         let sky_bottom = seg.origin.z + seg.size.d - WALL_THICKNESS;
-        let jump_ceiling = snap(sky_bottom - PLAYER_HEIGHT - JUMP_HEIGHT - GRID);
-        let end_top = snap(seg.player_end.z).clamp(floor_top + GRID, snap(sky_bottom - PLAYER_HEIGHT - GRID));
+        let jump_height = rules.jump_height().round() as i32;
+        let jump_ceiling = snap(sky_bottom - rules.player_height - jump_height - GRID);
+        let end_top = snap(seg.player_end.z).clamp(floor_top + GRID, snap(sky_bottom - rules.player_height - GRID));
 
         // How far to travel around the ring: from player_start to player_end, going forwards.
         // `length` is where the centre of the last block goes, as a distance along the ring.
@@ -66,7 +62,7 @@ impl JumpGenerator for BasicGenerator {
         // Heights are only decided once every block is laid out, so they can be shared evenly
         // over however many blocks there turn out to be. That means each gap has to be makeable
         // whatever the rise, so gaps are capped at what the biggest rise allows.
-        let gap_limit = (max_gap(MAX_RISE) as f64 * GAP_SAFETY) as i32;
+        let gap_limit = (max_gap(rules, MAX_RISE) as f64 * GAP_SAFETY) as i32;
         let mut layout: Vec<(i32, i32)> = vec![];   // (distance along the ring of the centre, size) per block
         let mut leg_start = 0;     // distance along the ring where the current leg starts
         let mut prev_half = 0;     // half-size of the block the leg starts on; the player starts on the floor
@@ -301,13 +297,14 @@ fn fit_gaps(steps: &mut [Step], first_half: i32, target: i32) -> i32 {
 }
 
 /// Widest edge-to-edge gap you can clear when landing `rise` units higher than takeoff.
-fn max_gap(rise: i32) -> i32 {
-    let disc = JUMP_SPEED * JUMP_SPEED - 2.0 * GRAVITY * rise as f64;
+/// Assumes knife speed (max_speed) the whole way, with no speed gained from strafing.
+fn max_gap(rules: &JumpRules, rise: i32) -> i32 {
+    let disc = rules.jump_speed * rules.jump_speed - 2.0 * rules.gravity * rise as f64;
     if disc < 0.0 {
         return 0;
     }
-    let air_time = (JUMP_SPEED + disc.sqrt()) / GRAVITY;   // later root: landing on the way down
-    (AIR_SPEED * air_time) as i32 + PLAYER_WIDTH           // hull can hang 16 off takeoff and land 16 on
+    let air_time = (rules.jump_speed + disc.sqrt()) / rules.gravity;   // later root: landing on the way down
+    (rules.max_speed * air_time) as i32 + rules.player_width           // hull can hang half off takeoff and land half on
 }
 
 fn snap(v: i32) -> i32 {
