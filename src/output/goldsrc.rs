@@ -2,6 +2,7 @@
 use std::fs::File;
 use std::io;
 use std::io::{BufWriter, Write};
+use std::path::Path;
 
 use crate::geometry::{Dimension, Point};
 use crate::level::{Block, BlockType, Level, SpawnPoint, TeleportDestination, TeleportTrigger};
@@ -137,7 +138,7 @@ impl Level {
         Ok(())
     }
 
-    pub fn to_map_file(&self, filename: &str) -> io::Result<()> {
+    pub fn to_map_file(&self, filename: impl AsRef<Path>) -> io::Result<()> {
         // TODO create pattern instead of just hardcode filename
         let mut w = BufWriter::new(File::create(filename)?);
         self.write_header(&mut w)?;

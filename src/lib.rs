@@ -1,4 +1,5 @@
 pub mod compile;
+pub mod config;
 pub mod generator;
 pub mod geometry;
 pub mod jump_generators;
