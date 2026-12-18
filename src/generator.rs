@@ -58,17 +58,13 @@ impl MapGenerator {
                     y: STARTING_POINT.y + 3*WALL_THICKNESS,
                     z: STARTING_POINT.z + 2*WALL_THICKNESS - (WALL_THICKNESS / 2),
                 },
-            }, // TODO 32 spawn points, evenly spaced out
+            }, // TODO 16 spawn points, evenly spaced out
         ]);
         // TODO make sure once end point is reached, only end point can advance to next round
         // TODO flag for teleporting people back to start of segment?
         // TODO have it generate segments close to the edge of the map for more space?
         // TODO pack segments?
-        self.generate_segment(&mut level, STARTING_POINT, SegmentDimension{
-            w: 1,
-            h: 4,
-            d: 1,
-        });
+        self.generate_segment(&mut level, STARTING_POINT, SegmentDimension{w: 1, h: 4, d: 1 });
 
         let mut gene = WanderGenerator;
         let mut ctx = JumpContext {
@@ -84,7 +80,8 @@ impl MapGenerator {
             w: 16,
             h: 16,
             d: 16,
-        } }, destination: String::from("seg0_start") });
+        } }, destination: String::from("seg1_start") });
+
         level
     }
 
