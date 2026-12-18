@@ -6,5 +6,6 @@ pub mod jump_generators;
 pub mod level;
 pub mod output;
 pub mod pipeline;
+pub mod progress;
 pub mod rng;
 pub mod settings;

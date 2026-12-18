@@ -1,31 +1,35 @@
-// Runs the SDHLT compile tools on the .map and copies the .bsp into Counter-Strike.
 use std::fs;
 use std::process::Command;
 
 use crate::config::Config;
+use crate::progress::Progress;
 
-// The error is Send + Sync so a UI can run the compile on a background thread.
-pub fn create_bsp() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let steps: [(&str, &[&str]); 4] = [
-        ("sdHLCSG_x64.exe", &["-wadinclude", "kz_randomizer"]),
-        ("sdHLBSP_x64.exe", &[]),
-        ("sdHLVIS_x64.exe", &[]),
-        ("sdHLRAD_x64.exe", &[]),
+pub fn create_bsp(map_name: &str, mut on_progress: impl FnMut(Progress)) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let steps: [(&str, &str, &[&str]); 4] = [
+        ("CSG", "sdHLCSG_x64.exe", &["-wadinclude", "kz_randomizer"]),
+        ("BSP", "sdHLBSP_x64.exe", &[]),
+        ("VIS", "sdHLVIS_x64.exe", &[]),
+        ("RAD", "sdHLRAD_x64.exe", &[]),
     ];
     let config = Config::get();
-    let map_name = "out";
-    for (exe, extra) in steps {
+    for (tool, exe, extra) in steps {
+        on_progress(Progress::Compiling(tool));
         let status = Command::new(config.sdhlt_tools_dir.join(exe))
-            .args(extra)          // options must come before the map name
+            .args(extra)
             .arg(format!("{map_name}.map"))
             .current_dir(&config.map_dir)
-            .status();
+            .status()
+            .map_err(|e| format!("couldn't start {exe}: {e}"))?;
+
+        if !status.success() {
+            return Err(format!("{exe} failed: {status}").into());
+        }
     }
 
+    on_progress(Progress::Copying);
     let from = config.map_dir.join(format!("{map_name}.bsp"));
     let to = config.cstrike_dir.join("maps").join(format!("{map_name}.bsp"));
-
-    fs::copy(&from, &to)?;
-    println!("copied {} -> {}", from.display(), to.display());
+    fs::copy(&from, &to)
+        .map_err(|e| format!("couldn't copy {} to {}: {e}", from.display(), to.display()))?;
     Ok(())
 }

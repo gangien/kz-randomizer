@@ -4,15 +4,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 use kz_randomizer::pipeline::{build_map, BuildError, BuildRequest};
+use kz_randomizer::progress::Progress;
+use kz_randomizer::settings::InputSettings;
 
 // TODO: replace the raw settings string with controls for map type, difficulty, segments and flags.
 const DEFAULT_SETTINGS: &str = "AAAAAAAAAAAAAAAAAAAAAEtaR0FSQU5EAAABBAIAAAA";
 
-/// Where the last build is up to.
+enum Message {
+    Progress(Progress),
+    Finished(Result<(), BuildError>),
+}
+
 enum Status {
     Idle,
-    /// A build is running on a background thread; its result arrives on this channel.
-    Building(Receiver<Result<(), BuildError>>),
+    Building { receiver: Receiver<Message>, progress: Option<Progress> },
     Done,
     Failed(String),
 }
@@ -20,7 +25,7 @@ enum Status {
 pub struct LauncherApp {
     settings: String,
     seed: String,
-    output: String,
+    map_name: String,
     status: Status,
 }
 
@@ -29,33 +34,47 @@ impl Default for LauncherApp {
         LauncherApp {
             settings: DEFAULT_SETTINGS.to_string(),
             seed: time_seed().to_string(),
-            output: "out".to_string(),
+            map_name: "out".to_string(),
             status: Status::Idle,
         }
     }
 }
 
 impl LauncherApp {
-    /// Run the pipeline on a background thread, so the window keeps redrawing while SDHLT runs.
     fn start_build(&mut self) {
-        let request = BuildRequest {
-            settings: self.settings.clone(),
-            seed: self.seed.clone(),
-            output: self.output.clone(),
+        let request = match self.read_inputs() {
+            Ok(request) => request,
+            Err(e) => {
+                self.status = Status::Failed(e);
+                return;
+            }
         };
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
-            let _ = sender.send(build_map(&request));   // the window may have closed; nothing to do then
+            let result = build_map(&request, |progress| {
+                let _ = sender.send(Message::Progress(progress));
+            });
+            let _ = sender.send(Message::Finished(result));
         });
-        self.status = Status::Building(receiver);
+        self.status = Status::Building { receiver, progress: None };
     }
 
-    /// Pick up the result once the background build finishes.
+    fn read_inputs(&self) -> Result<BuildRequest, String> {
+        let settings = InputSettings::from_base64(&self.settings).map_err(|e| format!("settings: {e}"))?;
+        let seed = self.seed.trim().parse()
+            .map_err(|_| format!("seed must be a whole number, got {:?}", self.seed))?;
+        Ok(BuildRequest { settings, seed, map_name: self.map_name.trim().to_string() })
+    }
+
     fn check_build(&mut self) {
-        if let Status::Building(receiver) = &self.status {
+        while let Status::Building { receiver, progress } = &mut self.status {
             self.status = match receiver.try_recv() {
-                Ok(Ok(())) => Status::Done,
-                Ok(Err(e)) => Status::Failed(e.to_string()),
+                Ok(Message::Progress(latest)) => {
+                    *progress = Some(latest);
+                    continue;
+                }
+                Ok(Message::Finished(Ok(()))) => Status::Done,
+                Ok(Message::Finished(Err(e))) => Status::Failed(e.to_string()),
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => Status::Failed("the build stopped unexpectedly".to_string()),
             };
@@ -66,7 +85,7 @@ impl LauncherApp {
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.check_build();
-        let building = matches!(self.status, Status::Building(_));
+        let building = matches!(self.status, Status::Building { .. });
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.heading("KZ Randomizer");
@@ -87,8 +106,8 @@ impl eframe::App for LauncherApp {
                     });
                     ui.end_row();
 
-                    ui.label("Output");
-                    ui.text_edit_singleline(&mut self.output);   // TODO: not used by the pipeline yet
+                    ui.label("Map name");
+                    ui.text_edit_singleline(&mut self.map_name);
                     ui.end_row();
                 });
 
@@ -101,10 +120,13 @@ impl eframe::App for LauncherApp {
             ui.add_space(8.0);
             match &self.status {
                 Status::Idle => {}
-                Status::Building(_) => {
+                Status::Building { progress, .. } => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.label("Building…");
+                        match progress {
+                            Some(progress) => ui.label(format!("{progress}…")),
+                            None => ui.label("Starting…"),
+                        };
                     });
                 }
                 Status::Done => {
@@ -117,13 +139,11 @@ impl eframe::App for LauncherApp {
         });
 
         if building {
-            // Nothing else wakes the window while the build runs, so check again shortly.
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
 }
 
-/// The default seed: seconds since 1970, as the README describes.
 fn time_seed() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }

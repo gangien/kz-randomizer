@@ -1,11 +1,12 @@
-// Command-line front end: reads the arguments into a BuildRequest and runs the pipeline.
 use std::env;
+use std::path::Path;
 use std::process::ExitCode;
 
 use kz_randomizer::pipeline::{build_map, BuildRequest};
+use kz_randomizer::settings::InputSettings;
 
 fn main() -> ExitCode {
-    let request = match parse_args(env::args().skip(1)) {   // skip the program path
+    let request = match parse_args(env::args().skip(1)) {
         Ok(request) => request,
         Err(e) => {
             eprintln!("{e}");
@@ -13,7 +14,8 @@ fn main() -> ExitCode {
         }
     };
 
-    match build_map(&request) {
+    println!("settings = {:?}", request.settings);
+    match build_map(&request, |progress| println!("{progress}")) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
@@ -34,7 +36,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<BuildRequest, St
                 settingsStr = value.ok_or("--settings needs a value")?;
             }
             "--seed" => {
-                let value = args.next();     // step forward: take the next element
+                let value = args.next();
                 println!("seed = {:?}", value);
                 seed = value.ok_or("--seed needs a value")?;
             }
@@ -55,5 +57,8 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<BuildRequest, St
     if outputPattern.is_empty() {
         return Err("no output".to_string());
     }
-    Ok(BuildRequest { settings: settingsStr, seed, output: outputPattern })
+    let settings = InputSettings::from_base64(&settingsStr).map_err(|e| format!("settings: {e}"))?;
+    let seed = seed.trim().parse().map_err(|_| format!("seed must be a whole number, got {seed:?}"))?;
+    let map_name = Path::new(&outputPattern).with_extension("").display().to_string();
+    Ok(BuildRequest { settings, seed, map_name })
 }

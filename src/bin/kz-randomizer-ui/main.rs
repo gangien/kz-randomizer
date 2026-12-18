@@ -1,5 +1,3 @@
-// Window front end: an egui app that fills in a BuildRequest and runs the same pipeline as the
-// command line.
 mod app;
 
 fn main() -> eframe::Result {

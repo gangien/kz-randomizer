@@ -1,8 +1,3 @@
-// The steps from inputs to a playable map, shared by every front end:
-// the command line (main.rs) now, a UI later.
-//
-// Nothing in here reads arguments, prints errors or exits; it returns a BuildError instead,
-// so each front end decides how to show it.
 use std::error::Error;
 use std::fmt;
 use std::io;
@@ -10,30 +5,21 @@ use std::io;
 use crate::compile::create_bsp;
 use crate::config::Config;
 use crate::generator::MapGenerator;
+use crate::progress::Progress;
 use crate::settings::InputSettings;
 
-/// What to build, as the user typed it.
 #[derive(Debug, Clone)]
 pub struct BuildRequest {
-    /// The base64 settings string.
-    pub settings: String,
-    /// The seed, a whole number.
-    pub seed: String,
-    /// Where to write the map. TODO: not used yet, the map is always out.map in MAP_DIR.
-    pub output: String,
+    pub settings: InputSettings,
+    pub seed: u64,
+    pub map_name: String,
 }
 
 #[derive(Debug)]
 pub enum BuildError {
-    /// .env is missing or incomplete.
     Config(String),
-    /// The settings string couldn't be read.
-    Settings(String),
-    /// The seed isn't a whole number.
-    Seed(String),
-    /// The .map file couldn't be written.
+    MapName(String),
     WriteMap(io::Error),
-    /// Compiling the .bsp or copying it into the game failed.
     Compile(Box<dyn Error + Send + Sync>),
 }
 
@@ -41,8 +27,7 @@ impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             BuildError::Config(e) => write!(f, "config: {e}"),
-            BuildError::Settings(e) => write!(f, "settings: {e}"),
-            BuildError::Seed(seed) => write!(f, "seed must be a whole number, got {seed:?}"),
+            BuildError::MapName(name) => write!(f, "map name can only use letters, numbers, _ and -, got {name:?}"),
             BuildError::WriteMap(e) => write!(f, "could not write the map: {e}"),
             BuildError::Compile(e) => write!(f, "could not compile the map: {e}"),
         }
@@ -51,21 +36,35 @@ impl fmt::Display for BuildError {
 
 impl Error for BuildError {}
 
-
-pub fn build_map(request: &BuildRequest) -> Result<(), BuildError> {
+pub fn build_map(request: &BuildRequest, mut on_progress: impl FnMut(Progress)) -> Result<(), BuildError> {
+    let map_name = &request.map_name;
+    if !is_valid_map_name(map_name) {
+        return Err(BuildError::MapName(map_name.clone()));
+    }
     let config = Config::init().map_err(BuildError::Config)?;
 
-    let settings = InputSettings::from_base64(&request.settings).map_err(BuildError::Settings)?;
-    println!("settings = {:?}", settings);
+    on_progress(Progress::Generating);
+    let level = MapGenerator::new(request.seed, request.settings.clone()).generate_map();
+    level.to_map_file(config.map_dir.join(format!("{map_name}.map"))).map_err(BuildError::WriteMap)?;
 
-    let seed: u64 = request.seed.trim().parse()
-        .map_err(|_| BuildError::Seed(request.seed.clone()))?;
+    create_bsp(map_name, on_progress).map_err(BuildError::Compile)
+}
 
-    let mut generator = MapGenerator::new(seed);
-    let level = generator.generate_map();
+fn is_valid_map_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
 
-    level.to_map_file(config.map_dir.join("out.map")).map_err(BuildError::WriteMap)?;
+#[cfg(test)]
+mod tests {
+    use super::is_valid_map_name;
 
-    create_bsp().map_err(BuildError::Compile)?;
-    Ok(())
+    #[test]
+    fn map_names_cannot_leave_the_map_folder() {
+        for name in ["out", "kz_random-12"] {
+            assert!(is_valid_map_name(name), "{name:?}");
+        }
+        for name in ["", "out.map", "../out", "maps\\out", "C:out", "my map"] {
+            assert!(!is_valid_map_name(name), "{name:?}");
+        }
+    }
 }

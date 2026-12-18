@@ -39,7 +39,7 @@ pub const VER_MINOR: u32 = 0;
 pub const VER_REVISION: u32 = 0;
 pub const VER_BUILD: u32 = 0;
 pub const MAGIC: &[u8; 8] = b"KZGARAND";
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct InputSettings {
     major: u32,
     minor: u32,
@@ -54,6 +54,21 @@ pub struct InputSettings {
 }
 
 impl InputSettings {
+
+    pub fn new(map_type: MapType, difficulty: u8, segments: u8, segment_length: u8, flags: u32) -> Result<Self, String> {
+        Self {
+            major: VER_MAJOR,
+            minor: VER_MINOR,
+            revision: VER_REVISION,
+            build: VER_BUILD,
+            magic: MAGIC.map(char::from),
+            map_type,
+            difficulty,
+            segments,
+            segment_length,
+            flags,
+        }.validate()
+    }
 
     pub fn has_flag(&self, flag: impl Into<u32>) -> bool {
         self.flags & flag.into() != 0
@@ -92,6 +107,11 @@ impl InputSettings {
             segment_length: read_u8(27),
             flags: read_u32(28),
         };
+        ret.validate()
+    }
+
+    fn validate(self) -> Result<Self, String> {
+        let ret = self;
         if(ret.has_flag(InputFlags::MatchBuild) || ret.has_flag(InputFlags::MatchRevision)) {
             if(ret.has_flag(InputFlags::MatchBuild)) {
                 if(ret.major != VER_MAJOR || ret.minor != VER_MINOR || ret.revision != VER_REVISION || ret.build != VER_BUILD) {
@@ -132,5 +152,25 @@ impl InputSettings {
 
     pub fn to_base64(&self) -> String {
         URL_SAFE_NO_PAD.encode(self.to_bytes())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_settings_survive_base64() {
+        let settings = InputSettings::new(MapType::Simple, 0, 1, 4, InputFlags::EmbedTextures.into()).unwrap();
+        assert_eq!(settings.to_base64(), "AAAAAAAAAAAAAAAAAAAAAEtaR0FSQU5EAAABBAIAAAA");
+
+        let settings = InputSettings::new(MapType::Mixed, 7, 5, 9, InputFlags::EmbedTextures.into()).unwrap();
+        let copy = InputSettings::from_base64(&settings.to_base64()).unwrap();
+        assert_eq!(format!("{settings:?}"), format!("{copy:?}"));
+    }
+
+    #[test]
+    fn new_rejects_unsupported_flags() {
+        assert!(InputSettings::new(MapType::Simple, 0, 1, 4, 0).is_err());
     }
 }

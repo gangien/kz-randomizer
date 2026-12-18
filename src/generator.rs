@@ -1,6 +1,7 @@
 use crate::geometry::{Dimension, Point};
 use crate::level::{Block, BlockType, Level, SpawnPoint, TeleportDestination, TeleportTrigger};
 use crate::rng::{Rng, SplitMix64};
+use crate::settings::InputSettings;
 use crate::jump_generators::wander_generator::WanderGenerator;
 use crate::jump_generators::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 
@@ -30,14 +31,16 @@ impl From<SegmentDimension> for Dimension {
 
 pub struct MapGenerator {
     pub(crate) rng: Box<dyn Rng>,
+    pub settings: InputSettings, // TODO use the segments, segment length, difficulty and map type
     pub(crate) segments: Vec<Segment>,
 }
 
 impl MapGenerator {
-    pub fn new(seed: u64) -> MapGenerator {
+    pub fn new(seed: u64, settings: InputSettings) -> MapGenerator {
 
         MapGenerator{
             rng: Box::new(SplitMix64::new(seed)),
+            settings,
             segments: vec![],
         }
     }

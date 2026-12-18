@@ -1,4 +1,3 @@
-// Writes a Level as a GoldSrc (Valve 220) .map file.
 use std::fs::File;
 use std::io;
 use std::io::{BufWriter, Write};
@@ -31,7 +30,6 @@ impl Face {
             z: min.z + dimension.d,
         };
         let p = |x, y, z| Point { x, y, z };
-        // Texture axes (U, V) must lie along the face, never point into it.
         let (points, u, v) = match direction {
             FaceDirection::Top      => ([p(max.x, min.y, max.z), p(min.x, min.y, max.z), p(min.x, max.y, max.z)], [1, 0, 0, 0], [0, -1, 0, 0]),
             FaceDirection::Bottom   => ([p(min.x, max.y, min.z), p(min.x, min.y, min.z), p(max.x, min.y, min.z)], [1, 0, 0, 0], [0, -1, 0, 0]),
@@ -83,7 +81,7 @@ impl Block {
             BlockType::Jump => {String::from("KZ_BLOCK")}
             BlockType::Bhop => {String::from("KZ_BLOCK")}
             BlockType::Structure => {String::from("KZ_FLOOR")}
-            BlockType::Sky => {String::from("sky")} // engine only treats lowercase "sky" as sky
+            BlockType::Sky => {String::from("sky")}
             BlockType::Wall => {String::from("KZ_WALL")}
             BlockType::Floor => {String::from("KZ_FLOOR")}
             BlockType::Trigger => {String::from("AAATRIGGER")}
