@@ -1,0 +1,8 @@
+[package]
+name = "kz-randomizer"
+version.workspace = true
+edition.workspace = true
+default-run = "kz-randomizer"
+
+[dependencies]
+kz-randomizer-core = { path = "../core" }

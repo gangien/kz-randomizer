@@ -1567,9 +1567,23 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 name = "kz-randomizer"
 version = "0.1.0"
 dependencies = [
+ "kz-randomizer-core",
+]
+
+[[package]]
+name = "kz-randomizer-core"
+version = "0.1.0"
+dependencies = [
  "base64",
  "dotenvy",
+]
+
+[[package]]
+name = "kz-randomizer-ui"
+version = "0.1.0"
+dependencies = [
  "eframe",
+ "kz-randomizer-core",
 ]
 
 [[package]]

@@ -1,0 +1,8 @@
+[package]
+name = "kz-randomizer-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+eframe = "0.33.3"
+kz-randomizer-core = { path = "../core" }

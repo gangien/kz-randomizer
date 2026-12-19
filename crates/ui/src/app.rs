@@ -3,9 +3,9 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
-use kz_randomizer::pipeline::{build_map, BuildError, BuildRequest};
-use kz_randomizer::progress::Progress;
-use kz_randomizer::settings::InputSettings;
+use kz_randomizer_core::pipeline::{build_map, BuildError, BuildRequest};
+use kz_randomizer_core::progress::Progress;
+use kz_randomizer_core::settings::InputSettings;
 
 // TODO: replace the raw settings string with controls for map type, difficulty, segments and flags.
 const DEFAULT_SETTINGS: &str = "AAAAAAAAAAAAAAAAAAAAAEtaR0FSQU5EAAABBAIAAAA";

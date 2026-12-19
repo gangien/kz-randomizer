@@ -2,8 +2,8 @@ use std::env;
 use std::path::Path;
 use std::process::ExitCode;
 
-use kz_randomizer::pipeline::{build_map, BuildRequest};
-use kz_randomizer::settings::InputSettings;
+use kz_randomizer_core::pipeline::{build_map, BuildRequest};
+use kz_randomizer_core::settings::InputSettings;
 
 fn main() -> ExitCode {
     let request = match parse_args(env::args().skip(1)) {
