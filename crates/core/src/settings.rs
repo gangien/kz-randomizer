@@ -48,7 +48,7 @@ pub struct InputSettings {
     magic: [char; 8],
     map_type: MapType,
     difficulty: u8,
-    segments: u8,
+    pub(crate) segments: u8,
     segment_length: u8,
     flags: u32,
 }

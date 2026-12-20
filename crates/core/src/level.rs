@@ -28,8 +28,8 @@ pub struct TeleportTrigger {
 }
 
 pub struct TeleportDestination {
+    pub(crate) name: String,
     pub(crate) origin: Point,
-
 }
 
 pub struct Level {

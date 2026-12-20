@@ -1,5 +1,6 @@
 use crate::geometry::{Dimension, Point};
 use crate::level::{Block, BlockType};
+use crate::level_generator::Segment;
 use crate::rng::Rng;
 use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 
@@ -17,27 +18,26 @@ const MIN_LEG: i32 = MAX_SIZE + MIN_FIT_GAP;
 pub struct BasicGenerator;
 
 impl JumpGenerator for BasicGenerator {
-    fn generate_jumps(&mut self, ctx: &mut JumpContext) {
-        let seg = ctx.segment;
+    fn generate_jumps(&mut self, ctx: &mut JumpContext, segment: Segment) {
         let rules = ctx.jump_rules;
 
         let inset = WALL_THICKNESS + WALL_CLEARANCE + MAX_SIZE / 2;
         let ring = Ring {
-            x0: seg.origin.x + inset,
-            y0: seg.origin.y + inset,
-            x1: seg.origin.x + seg.size.w - inset,
-            y1: seg.origin.y + seg.size.h - inset,
+            x0: segment.origin.x + inset,
+            y0: segment.origin.y + inset,
+            x1: segment.origin.x + segment.size.w - inset,
+            y1: segment.origin.y + segment.size.h - inset,
         };
         let perimeter = ring.perimeter();
 
-        let floor_top = seg.origin.z + WALL_THICKNESS;
-        let sky_bottom = seg.origin.z + seg.size.d - WALL_THICKNESS;
+        let floor_top = segment.origin.z + WALL_THICKNESS;
+        let sky_bottom = segment.origin.z + segment.size.d - WALL_THICKNESS;
         let jump_height = rules.jump_height().round() as i32;
         let jump_ceiling = snap(sky_bottom - rules.player_height - jump_height - GRID);
-        let end_top = snap(seg.player_end.z).clamp(floor_top + GRID, snap(sky_bottom - rules.player_height - GRID));
+        let end_top = snap(segment.player_end.z).clamp(floor_top + GRID, snap(sky_bottom - rules.player_height - GRID));
 
-        let s_start = ring.param_of(seg.player_start.x, seg.player_start.y);
-        let s_end = ring.param_of(seg.player_end.x, seg.player_end.y);
+        let s_start = ring.param_of(segment.player_start.x, segment.player_start.y);
+        let s_end = ring.param_of(segment.player_end.x, segment.player_end.y);
         let mut length = (s_end - s_start).rem_euclid(perimeter);
         if length < perimeter / 4 || length > perimeter - MAX_SIZE * 2 {
             length = perimeter - MAX_SIZE * 2;

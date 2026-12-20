@@ -117,7 +117,7 @@ impl TeleportDestination {
     fn write(&self, w: &mut impl Write) -> io::Result<()> {
         writeln!(w, "{{")?;
         writeln!(w, r#""classname" "info_teleport_destination""#)?;
-        writeln!(w, r#""targetname" "seg0_start""#)?;
+        writeln!(w, r#""targetname" "{}""#, self.name)?;
         writeln!(w, r#""origin" "{} {} {}""#, self.origin.x, self.origin.y, self.origin.z)?;
         writeln!(w, r#""angles" "0 90 0""#)?;
         writeln!(w, r#"}}"#)?;

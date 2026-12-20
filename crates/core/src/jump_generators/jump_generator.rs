@@ -1,4 +1,4 @@
-use crate::generator::Segment;
+use crate::level_generator::Segment;
 use crate::rng::Rng;
 use crate::level::Level;
 
@@ -76,16 +76,30 @@ impl JumpRules {
         self.jump_speed * self.jump_speed / (2.0 * self.gravity)
     }
 
+    pub fn jump_clearance(&self) -> i32 {
+        self.player_height + self.jump_height().ceil() as i32
+    }
+
     pub fn duck_jump_bonus(&self) -> i32 {
         (self.player_height - self.player_duck_height) / 2
     }
 }
 pub struct JumpContext<'a> {
     pub rng: &'a mut dyn Rng,
-    pub segment: &'a Segment,
     pub level: &'a mut Level,
     pub jump_rules: &'a JumpRules,
 }
 pub trait JumpGenerator {
-    fn generate_jumps(&mut self, ctx: &mut JumpContext);
+    fn generate_jumps(&mut self, ctx: &mut JumpContext, segment: Segment);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jump_clearance_is_player_height_plus_jump_height() {
+        assert_eq!(JumpRules::cs16().jump_clearance(), 117);
+        assert_eq!(JumpRules::cs2().jump_clearance(), 129);
+    }
 }

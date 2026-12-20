@@ -1,6 +1,6 @@
 pub mod compile;
 pub mod config;
-pub mod generator;
+pub mod level_generator;
 pub mod geometry;
 pub mod jump_generators;
 pub mod level;

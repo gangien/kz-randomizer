@@ -1,4 +1,4 @@
-use crate::generator::{Segment, WALL_THICKNESS};
+use crate::level_generator::{Segment, WALL_THICKNESS};
 use crate::geometry::{Dimension, Point};
 use crate::level::{Block, BlockType};
 use crate::rng::Rng;
@@ -23,8 +23,8 @@ const ATTEMPTS: usize = 1000;
 pub struct WanderGenerator;
 
 impl JumpGenerator for WanderGenerator {
-    fn generate_jumps(&mut self, ctx: &mut JumpContext) {
-        let course = Course::new(ctx.segment, ctx.jump_rules);
+    fn generate_jumps(&mut self, ctx: &mut JumpContext, segment: Segment) {
+        let course = Course::new(&segment, ctx.jump_rules);
 
         let path = (0..ATTEMPTS)
             .find_map(|_| course.wander(&mut *ctx.rng))
@@ -34,8 +34,8 @@ impl JumpGenerator for WanderGenerator {
             let area = platform.area;
             ctx.level.jump_blocks.push(Block {
                 block_type: BlockType::Jump,
-                origin: Point { x: area.x0, y: area.y0, z: course.floor_top },
-                size: Dimension { w: area.w(), h: area.h(), d: platform.top - course.floor_top },
+                origin: Point { x: area.x0, y: area.y0, z: platform.top - WALL_THICKNESS },
+                size: Dimension { w: area.w(), h: area.h(), d: WALL_THICKNESS },
             });
         }
     }
@@ -367,7 +367,7 @@ impl Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generator::MapGenerator;
+    use crate::level_generator::MapGenerator;
     use crate::rng::SplitMix64;
     use crate::settings::{InputFlags, InputSettings, MapType};
 
@@ -375,8 +375,8 @@ mod tests {
 
     fn segment() -> Segment {
         let settings = InputSettings::new(MapType::Simple, 0, 1, 4, InputFlags::EmbedTextures.into()).unwrap();
-        let mut map = MapGenerator::new(0, settings);
-        map.generate_map();
+        let mut map = MapGenerator::new(settings);
+        map.generate_map(0);
         map.segments.remove(0)
     }
 
