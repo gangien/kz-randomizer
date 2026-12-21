@@ -1,9 +1,9 @@
 pub mod compile;
 pub mod config;
-pub mod level_generator;
+pub mod map_il_generator;
 pub mod geometry;
 pub mod jump_generators;
-pub mod level;
+pub mod map_il;
 pub mod output;
 pub mod pipeline;
 pub mod progress;

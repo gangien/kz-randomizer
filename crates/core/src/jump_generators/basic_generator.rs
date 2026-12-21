@@ -1,6 +1,6 @@
 use crate::geometry::{Dimension, Point};
-use crate::level::{Block, BlockType};
-use crate::level_generator::Segment;
+use crate::map_il::{Block, BlockType};
+use crate::map_il_generator::Segment;
 use crate::rng::Rng;
 use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 
@@ -86,7 +86,7 @@ impl JumpGenerator for BasicGenerator {
         for (&(s, size), top) in layout.iter().zip(tops) {
             let half = size / 2;
             let (cx, cy) = ring.point_at(s_start + s);
-            ctx.level.jump_blocks.push(Block {
+            ctx.map_il.jump_blocks.push(Block {
                 block_type: BlockType::Jump,
                 origin: Point { x: snap(cx - half), y: snap(cy - half), z: floor_top },
                 size: Dimension { w: size, h: size, d: top - floor_top },

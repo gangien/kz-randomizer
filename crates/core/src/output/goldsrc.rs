@@ -4,7 +4,7 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use crate::geometry::{Dimension, Point};
-use crate::level::{Block, BlockType, Level, SpawnPoint, TeleportDestination, TeleportTrigger};
+use crate::map_il::{Block, BlockType, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger};
 
 enum FaceDirection {
     Top, Bottom, Right, Left, Forward, Backward
@@ -126,7 +126,7 @@ impl TeleportDestination {
     }
 }
 
-impl Level {
+impl MapIL {
     fn write_header(&self, w: &mut impl Write) -> io::Result<()> {
         writeln!(w, "{{")?;
         writeln!(w, "\"classname\" \"worldspawn\"")?;

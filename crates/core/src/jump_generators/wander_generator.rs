@@ -1,6 +1,6 @@
-use crate::level_generator::{Segment, WALL_THICKNESS};
+use crate::map_il_generator::{Segment, WALL_THICKNESS};
 use crate::geometry::{Dimension, Point};
-use crate::level::{Block, BlockType};
+use crate::map_il::{Block, BlockType};
 use crate::rng::Rng;
 use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 
@@ -32,7 +32,7 @@ impl JumpGenerator for WanderGenerator {
 
         for platform in &path[1..] {
             let area = platform.area;
-            ctx.level.jump_blocks.push(Block {
+            ctx.map_il.jump_blocks.push(Block {
                 block_type: BlockType::Jump,
                 origin: Point { x: area.x0, y: area.y0, z: platform.top - WALL_THICKNESS },
                 size: Dimension { w: area.w(), h: area.h(), d: WALL_THICKNESS },
@@ -41,7 +41,7 @@ impl JumpGenerator for WanderGenerator {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Platform {
     area: Rect,
     top: i32,
@@ -315,7 +315,7 @@ fn snap(v: i32) -> i32 {
     v.div_euclid(GRID) * GRID
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Rect {
     x0: i32,
     y0: i32,
@@ -367,7 +367,8 @@ impl Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::level_generator::MapGenerator;
+    use crate::map_il::MapIL;
+    use crate::map_il_generator::{MapGenerator, SegmentDimension, SegmentPoint};
     use crate::rng::SplitMix64;
     use crate::settings::{InputFlags, InputSettings, MapType};
 
@@ -375,9 +376,16 @@ mod tests {
 
     fn segment() -> Segment {
         let settings = InputSettings::new(MapType::Simple, 0, 1, 4, InputFlags::EmbedTextures.into()).unwrap();
-        let mut map = MapGenerator::new(settings);
-        map.generate_map(0);
-        map.segments.remove(0)
+        let mut map_il = MapIL {
+            blocks: vec![],
+            jump_blocks: vec![],
+            spawns: vec![],
+            teleport_trigger: vec![],
+            teleport_destination: vec![],
+            env_light: Point { x: 0, y: 0, z: 0 },
+        };
+        let start = SegmentPoint { x: -1, y: -1, z: -1 };
+        MapGenerator::new(settings).generate_segment(&mut map_il, start, SegmentDimension { w: 1, h: 4, d: 1 })
     }
 
     fn paths(course: &Course) -> Vec<Vec<Platform>> {

@@ -1,6 +1,6 @@
-use crate::level_generator::Segment;
+use crate::map_il_generator::Segment;
 use crate::rng::Rng;
-use crate::level::Level;
+use crate::map_il::MapIL;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct JumpRules {
@@ -86,13 +86,35 @@ impl JumpRules {
 }
 pub struct JumpContext<'a> {
     pub rng: &'a mut dyn Rng,
-    pub level: &'a mut Level,
+    pub map_il: &'a mut MapIL,
     pub jump_rules: &'a JumpRules,
+    pub map_rules:  &'a MapRules,
+    pub segments: &'a mut Vec<Segment>,
 }
 pub trait JumpGenerator {
     fn generate_jumps(&mut self, ctx: &mut JumpContext, segment: Segment);
 }
 
+pub struct MapRules {
+    pub min_unit: i32,
+    pub max_unit: i32,
+}
+
+impl MapRules {
+    pub fn cs16() -> MapRules {
+        MapRules {
+            min_unit: -4096,
+            max_unit: 4096,
+        }
+    }
+
+    pub fn cs2() -> MapRules {
+        MapRules {
+            min_unit: -8192,
+            max_unit: 8192,
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

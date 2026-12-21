@@ -4,11 +4,11 @@ use std::io;
 
 use crate::compile::create_bsp;
 use crate::config::Config;
-use crate::level_generator::MapGenerator;
+use crate::map_il_generator::MapGenerator;
 use crate::progress::Progress;
 use crate::settings::InputSettings;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildRequest {
     pub settings: InputSettings,
     pub seed: u64,
@@ -44,8 +44,8 @@ pub fn build_map(request: &BuildRequest, mut on_progress: impl FnMut(Progress)) 
     let config = Config::init().map_err(BuildError::Config)?;
 
     on_progress(Progress::Generating);
-    let level = MapGenerator::new(request.settings.clone()).generate_map(request.seed);
-    level.to_map_file(config.map_dir.join(format!("{map_name}.map"))).map_err(BuildError::WriteMap)?;
+    let map_il = MapGenerator::new(request.settings.clone()).generate_map(request.seed);
+    map_il.to_map_file(config.map_dir.join(format!("{map_name}.map"))).map_err(BuildError::WriteMap)?;
 
     create_bsp(map_name, on_progress).map_err(BuildError::Compile)
 }

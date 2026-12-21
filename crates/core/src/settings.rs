@@ -39,7 +39,8 @@ pub const VER_MINOR: u32 = 0;
 pub const VER_REVISION: u32 = 0;
 pub const VER_BUILD: u32 = 0;
 pub const MAGIC: &[u8; 8] = b"KZGARAND";
-#[derive(Debug, Clone)]
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputSettings {
     major: u32,
     minor: u32,

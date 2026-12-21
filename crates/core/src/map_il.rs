@@ -32,7 +32,7 @@ pub struct TeleportDestination {
     pub(crate) origin: Point,
 }
 
-pub struct Level {
+pub struct MapIL {
     pub(crate) blocks: Vec<Block>,
     pub(crate) jump_blocks: Vec<Block>,
     pub(crate) spawns: Vec<SpawnPoint>,
