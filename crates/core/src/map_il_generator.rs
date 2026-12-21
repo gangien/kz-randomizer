@@ -1,6 +1,7 @@
 use std::collections::HashSet;
+use std::ops::Add;
 use crate::geometry::{Dimension, Point};
-use crate::map_il::{Block, BlockType, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger};
+use crate::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 use crate::rng::{Rng, SplitMix64};
 use crate::settings::InputSettings;
 use crate::jump_generators::wander_generator::WanderGenerator;
@@ -18,12 +19,20 @@ pub struct Segment {
 
 const SEGMENT_UNIT: i32 = 512;
 pub(crate) const WALL_THICKNESS: i32 = 32;
+pub const TEXT_BLOCK_SIDE: i32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SegmentPoint {
     pub x: i32,
     pub y: i32,
     pub z: i32,
+}
+
+impl Add for SegmentPoint {
+    type Output = SegmentPoint;
+    fn add(self, other: Self) -> SegmentPoint {
+        SegmentPoint{ x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
+    }
 }
 
 impl SegmentPoint {
@@ -56,6 +65,7 @@ impl From<SegmentDimension> for Dimension {
 
 pub struct MapGenerator {
     pub settings: InputSettings, // TODO use the segments, segment length, difficulty and map type
+    pub seed: u64,
 }
 
 impl MapRules {
@@ -69,9 +79,10 @@ impl MapRules {
 }
 
 impl MapGenerator {
-    pub fn new(settings: InputSettings) -> MapGenerator {
+    pub fn new(settings: InputSettings, seed: u64) -> MapGenerator {
         MapGenerator{
             settings,
+            seed,
         }
     }
     pub fn generate_map(&mut self, seed: u64) -> MapIL {
@@ -83,6 +94,7 @@ impl MapGenerator {
             teleport_trigger: vec![],
             teleport_destination: vec![],
             env_light: Point{x: 0,y: 0,z: 0},
+            text_blocks: vec![],
         };
 
         let mut rng: Box<dyn Rng> = Box::new(SplitMix64::new(seed));
@@ -92,22 +104,23 @@ impl MapGenerator {
             jump_rules: &JumpRules::cs16(),
             map_rules: &MapRules::cs16(),
             segments: &mut vec![],
-
+            segment_index: 0
         };
 
         let segment = self.generate_start_segment(&mut ctx );
         ctx.segments.push(segment);
         for i  in 1..self.settings.segments as usize {
+            ctx.segment_index = i;
             // TODO find an available starting index
-            let segment = self.generate_jump_segment(&mut ctx, i);
+            let segment = self.generate_jump_segment(&mut ctx);
             ctx.segments.push(segment);
         }
         map_il
     }
 
     fn generate_start_segment(&self, ctx: &mut JumpContext) -> Segment {
-        let mut gene = WanderGenerator;
-        let segment_point: SegmentPoint = self.find_segment_start_point(ctx, SegmentDimension{w: 1, h: 4, d: 1 });
+        let segment_dimension = SegmentDimension{w: 1, h: 2, d: 1 };
+        let segment_point: SegmentPoint = self.find_segment_start_point(ctx, segment_dimension);
         let starting_point: Point = segment_point.into();
         ctx.map_il.spawns.append(&mut vec![
             SpawnPoint {
@@ -125,32 +138,56 @@ impl MapGenerator {
         // TODO have it generate segments close to the edge of the map for more space?
         // TODO pack segments?
 
-        let segment = self.generate_segment(ctx.map_il, segment_point, SegmentDimension{w: 1, h: 4, d: 1 });
-
+        let segment = self.generate_segment(ctx.map_il, segment_point, segment_dimension, 0);
         let segment_index = 0; // starting segment, can assume 0;
-        gene.generate_jumps(ctx, segment);
+        self.generate_starting_text(ctx, segment);
         ctx.map_il.teleport_destination.push(TeleportDestination{ name: Self::start_name(segment_index), origin: segment.player_start});
         ctx.map_il.teleport_trigger.push(TeleportTrigger{ block: Block {block_type: BlockType::Trigger, origin: segment.player_end, size: Dimension {
             w: 16,
             h: 16,
             d: 16,
-        } }, destination: self.next_start_name(segment_index) });
+        },
+        segment_index: ctx.segment_index}, destination: self.next_start_name(segment_index) });
         segment
     }
+    fn generate_text_blocks(&self, origin: Point, ctx: &mut JumpContext, str: String, direction: Direction, face_direction: Direction) {
+        let mut origin = origin.clone();
 
-    fn generate_jump_segment(&self, ctx: &mut JumpContext, segment_index: usize) -> Segment {
+        for (i, c) in str.chars().enumerate() {
+            let block = TextBlock {
+                origin,
+                size: Dimension {d: TEXT_BLOCK_SIDE, h: TEXT_BLOCK_SIDE, w: TEXT_BLOCK_SIDE},
+                direction: face_direction,
+                character: c,
+                segment_index: ctx.segment_index,
+            };
+            ctx.map_il.text_blocks.push(block);
+            match direction {
+                Direction::Up => {origin.z += TEXT_BLOCK_SIDE},
+                Direction::Down => {origin.z -= TEXT_BLOCK_SIDE}
+                Direction::North => {origin.y += TEXT_BLOCK_SIDE}
+                Direction::East => {origin.x += TEXT_BLOCK_SIDE}
+                Direction::South => {origin.y -= TEXT_BLOCK_SIDE}
+                Direction::West => {origin.x -= TEXT_BLOCK_SIDE}
+            }
+        }
+    }
+
+    fn generate_jump_segment(&self, ctx: &mut JumpContext) -> Segment {
         let mut gene = WanderGenerator;
-        let dim = SegmentDimension{w: 4, h: 4, d: 4 };
+        let dim = SegmentDimension{w: 1, h: 4, d: 1 };
         let starting_point = self.find_segment_start_point(ctx, dim);
-        let segment = self.generate_segment(ctx.map_il, starting_point, dim);
+        let segment = self.generate_segment(ctx.map_il, starting_point, dim, ctx.segment_index);
 
         gene.generate_jumps(ctx, segment.clone());
-        ctx.map_il.teleport_destination.push(TeleportDestination{ name: Self::start_name(segment_index), origin: segment.player_start});
+        ctx.map_il.teleport_destination.push(TeleportDestination{ name: Self::start_name(ctx.segment_index), origin: segment.player_start});
         ctx.map_il.teleport_trigger.push(TeleportTrigger{ block: Block {block_type: BlockType::Trigger, origin: segment.player_end, size: Dimension {
             w: 16,
             h: 16,
             d: 16,
-        } }, destination: self.next_start_name(segment_index) });
+        },
+            segment_index: ctx.segment_index,
+        }, destination: self.next_start_name(ctx.segment_index) });
         segment
     }
 
@@ -206,7 +243,7 @@ impl MapGenerator {
         Self::start_name(if last { 0 } else { next })
     }
 
-    pub(crate) fn generate_segment(&self, map_il: &mut MapIL, segment_point: SegmentPoint, segment_dimension: SegmentDimension) -> Segment {
+    pub(crate) fn generate_segment(&self, map_il: &mut MapIL, segment_point: SegmentPoint, segment_dimension: SegmentDimension, segment_index: usize) -> Segment {
         let dimension: Dimension = segment_dimension.into();
         let starting_point: Point = segment_point.into();
         map_il.blocks.append(&mut vec![
@@ -214,33 +251,39 @@ impl MapGenerator {
                 block_type: BlockType::Floor,
                 origin: Point { x: starting_point.x + WALL_THICKNESS, y: starting_point.y + WALL_THICKNESS, z: starting_point.z},
                 size: Dimension { w: dimension.w - WALL_THICKNESS * 2, h: dimension.h - WALL_THICKNESS * 2, d: WALL_THICKNESS },
+                segment_index: segment_index,
             },
             Block {
                 block_type: BlockType::Sky,
                 origin: Point { x: starting_point.x + WALL_THICKNESS, y: starting_point.y + WALL_THICKNESS, z: starting_point.z + dimension.d - WALL_THICKNESS},
                 size: Dimension { w: dimension.w - WALL_THICKNESS * 2, h: dimension.h - WALL_THICKNESS * 2, d: WALL_THICKNESS},
+                segment_index: segment_index,
             },
 
             Block {
                 block_type: BlockType::Wall,
                 origin: Point { x: starting_point.x, y: starting_point.y + WALL_THICKNESS, z: starting_point.z },
                 size: Dimension { w: WALL_THICKNESS, h: dimension.h - WALL_THICKNESS * 2, d: dimension.d },
+                segment_index: segment_index,
             },
             Block {
                 block_type: BlockType::Wall,
                 origin: Point { x: starting_point.x + dimension.w - WALL_THICKNESS, y: starting_point.y + WALL_THICKNESS, z: starting_point.z },
                 size: Dimension { w: WALL_THICKNESS, h: dimension.h - WALL_THICKNESS * 2, d: dimension.d },
+                segment_index: segment_index,
             },
 
             Block {
                 block_type: BlockType::Wall,
                 origin: Point { x: starting_point.x, y: starting_point.y, z: starting_point.z},
                 size: Dimension {  w: dimension.w, h: WALL_THICKNESS, d: dimension.d },
+                segment_index: segment_index,
             },
             Block {
                 block_type: BlockType::Wall,
                 origin: Point { x: starting_point.x, y: starting_point.y + dimension.h - WALL_THICKNESS, z: starting_point.z},
                 size: Dimension { w: dimension.w, h: WALL_THICKNESS, d: dimension.d },
+                segment_index: segment_index,
             },
         ]);
 
@@ -265,6 +308,28 @@ impl MapGenerator {
             segment_point: segment_point,
         }
     }
+
+    fn generate_starting_text(&self, ctx: &mut JumpContext, segment: Segment) {
+        let credits = ["Credits: gangien"].map(String::from);
+        let dimension: Dimension = segment.segment_dimension.into();
+        let mut credits_origin = segment.origin + dimension;
+        for str in credits.iter() {
+            let p: Point = <SegmentPoint as Into<Point>>::into(segment.segment_point.into()) + Point{x: WALL_THICKNESS, y: WALL_THICKNESS*2, z: WALL_THICKNESS*2};
+            self.generate_text_blocks(p, ctx, str.clone(), Direction::North, Direction::East);
+            credits_origin.z -= 16;
+        }
+
+        let settings_lines = [
+            format!("Seed: {}", self.seed),
+            format!("Version: {}.{}.{}.{}", self.settings.major, self.settings.minor, self.settings.revision, self.settings.build),
+        ].map(String::from);
+        let mut settings_origin = segment.origin + SegmentPoint{x:1, y:0, z:0};
+        settings_origin = settings_origin + Point{x: -WALL_THICKNESS*2, y: WALL_THICKNESS, z: 2*WALL_THICKNESS};
+        for str in settings_lines.iter() {
+            self.generate_text_blocks(settings_origin, ctx, str.clone(), Direction::West, Direction::North);
+            settings_origin.z += 16;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -274,7 +339,7 @@ mod tests {
 
     fn teleports(segments: u8) -> (Vec<String>, Vec<String>) {
         let settings = InputSettings::new(MapType::Simple, 0, segments, 4, InputFlags::EmbedTextures.into()).unwrap();
-        let map_il = MapGenerator::new(settings).generate_map(0);
+        let map_il = MapGenerator::new(settings, 0).generate_map(0);
         (
             map_il.teleport_destination.into_iter().map(|d| d.name).collect(),
             map_il.teleport_trigger.into_iter().map(|t| t.destination).collect(),

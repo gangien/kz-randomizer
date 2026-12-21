@@ -2,13 +2,11 @@ use std::fs::File;
 use std::io;
 use std::io::{BufWriter, Write};
 use std::path::Path;
+use std::collections::BTreeSet;
 
 use crate::geometry::{Dimension, Point};
-use crate::map_il::{Block, BlockType, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger};
+use crate::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 
-enum FaceDirection {
-    Top, Bottom, Right, Left, Forward, Backward
-}
 
 
 struct Face {
@@ -22,7 +20,7 @@ struct Face {
 }
 
 impl Face {
-    fn new(point: Point, dimension: Dimension, direction:FaceDirection, texture: String, textureScaleX: i32, textureScaleY: i32) -> Face {
+    fn new(point: Point, dimension: Dimension, direction:Direction, texture: String, textureScaleX: i32, textureScaleY: i32) -> Face {
         let min = point;
         let max = Point {
             x: min.x + dimension.w,
@@ -31,12 +29,12 @@ impl Face {
         };
         let p = |x, y, z| Point { x, y, z };
         let (points, u, v) = match direction {
-            FaceDirection::Top      => ([p(max.x, min.y, max.z), p(min.x, min.y, max.z), p(min.x, max.y, max.z)], [1, 0, 0, 0], [0, -1, 0, 0]),
-            FaceDirection::Bottom   => ([p(min.x, max.y, min.z), p(min.x, min.y, min.z), p(max.x, min.y, min.z)], [1, 0, 0, 0], [0, -1, 0, 0]),
-            FaceDirection::Right    => ([p(max.x, max.y, min.z), p(max.x, min.y, min.z), p(max.x, min.y, max.z)], [0, 1, 0, 0], [0, 0, -1, 0]),
-            FaceDirection::Left     => ([p(min.x, min.y, max.z), p(min.x, min.y, min.z), p(min.x, max.y, min.z)], [0, 1, 0, 0], [0, 0, -1, 0]),
-            FaceDirection::Forward  => ([p(min.x, max.y, max.z), p(min.x, max.y, min.z), p(max.x, max.y, min.z)], [1, 0, 0, 0], [0, 0, -1, 0]),
-            FaceDirection::Backward => ([p(max.x, min.y, min.z), p(min.x, min.y, min.z), p(min.x, min.y, max.z)], [1, 0, 0, 0], [0, 0, -1, 0]),
+            Direction::Up      => ([p(max.x, min.y, max.z), p(min.x, min.y, max.z), p(min.x, max.y, max.z)], [1, 0, 0, 0], [0, -1, 0, 0]),
+            Direction::Down   => ([p(min.x, max.y, min.z), p(min.x, min.y, min.z), p(max.x, min.y, min.z)], [-1, 0, 0, 0], [0, -1, 0, 0]),
+            Direction::East    => ([p(max.x, max.y, min.z), p(max.x, min.y, min.z), p(max.x, min.y, max.z)], [0, 1, 0, 0], [0, 0, -1, 0]),
+            Direction::West     => ([p(min.x, min.y, max.z), p(min.x, min.y, min.z), p(min.x, max.y, min.z)], [0, -1, 0, 0], [0, 0, -1, 0]),
+            Direction::North  => ([p(min.x, max.y, max.z), p(min.x, max.y, min.z), p(max.x, max.y, min.z)], [-1, 0, 0, 0], [0, 0, -1, 0]),
+            Direction::South => ([p(max.x, min.y, min.z), p(min.x, min.y, min.z), p(min.x, min.y, max.z)], [1, 0, 0, 0], [0, 0, -1, 0]),
         };
 
         Face {
@@ -66,12 +64,12 @@ impl Face {
 impl Block {
     fn write(&self, w: &mut impl Write) -> io::Result<()> {
         writeln!(w, "{{")?;
-        Face::new(self.origin, self.size, FaceDirection::Top, self.get_texture(), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, FaceDirection::Bottom, self.get_texture(), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, FaceDirection::Right, self.get_texture(), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, FaceDirection::Left, self.get_texture(), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, FaceDirection::Forward, self.get_texture(), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, FaceDirection::Backward, self.get_texture(), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::Up, self.get_texture(), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::Down, self.get_texture(), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::East, self.get_texture(), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::West, self.get_texture(), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::North, self.get_texture(), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::South, self.get_texture(), 1, 1).write(w)?;
         writeln!(w, "}}")?;
         Ok(())
     }
@@ -85,6 +83,29 @@ impl Block {
             BlockType::Wall => {String::from("KZ_WALL")}
             BlockType::Floor => {String::from("KZ_FLOOR")}
             BlockType::Trigger => {String::from("AAATRIGGER")}
+        }
+    }
+}
+
+impl TextBlock {
+    fn write(&self, w: &mut impl Write) -> io::Result<()> {
+        writeln!(w, "{{")?;
+        // TODO find a way to null out other sides?
+        Face::new(self.origin, self.size, Direction::Up, self.get_texture(Direction::Up == self.direction), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::Down, self.get_texture(Direction::Down == self.direction), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::East, self.get_texture(Direction::East == self.direction), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::West, self.get_texture(Direction::West == self.direction), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::North, self.get_texture(Direction::North == self.direction), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::South, self.get_texture(Direction::South == self.direction), 1, 1).write(w)?;
+        writeln!(w, "}}")?;
+        Ok(())
+    }
+
+    fn get_texture(&self, display_char: bool) -> String {
+        if(display_char) {
+            format!("KZ_CHR_{:X}", self.character as u32)
+        } else {
+            "NULL".to_string()
         }
     }
 }
@@ -160,14 +181,33 @@ impl MapIL {
             spawn.write(w)?;
         }
 
-        writeln!(w, "{{")?;
-        writeln!(w, r#""classname" "func_wall""#)?;
-        writeln!(w, r#""zhlt_lightflags" "2""#)?;
-        writeln!(w, r#""_minlight" "0.2""#)?;
-        for jump_block in &self.jump_blocks {
-            jump_block.write(w)?;
+        let segment_indexes: BTreeSet<usize> = self.jump_blocks.iter().map(|b| b.segment_index)
+            .chain(self.text_blocks.iter().map(|b| b.segment_index))
+            .collect();
+
+        for index in segment_indexes {
+            let jumps: Vec<&Block> = self.jump_blocks.iter().filter(|b| b.segment_index == index).collect();
+            if !jumps.is_empty() {
+                writeln!(w, "{{")?;
+                writeln!(w, r#""classname" "func_wall""#)?;
+                writeln!(w, r#""zhlt_lightflags" "0""#)?;
+                for block in jumps {
+                    block.write(w)?;
+                }
+                writeln!(w, "}}")?;
+            }
+
+            let texts: Vec<&TextBlock> = self.text_blocks.iter().filter(|b| b.segment_index == index).collect();
+            if !texts.is_empty() {
+                writeln!(w, "{{")?;
+                writeln!(w, r#""classname" "func_illusionary""#)?;
+                writeln!(w, r#""zhlt_lightflags" "0""#)?;
+                for block in texts {
+                    block.write(w)?;
+                }
+                writeln!(w, "}}")?;
+            }
         }
-        writeln!(w, "}}")?;
 
         for teleport_trigger in &self.teleport_trigger {
             teleport_trigger.write(w)?;

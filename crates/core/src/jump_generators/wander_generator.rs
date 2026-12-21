@@ -36,6 +36,7 @@ impl JumpGenerator for WanderGenerator {
                 block_type: BlockType::Jump,
                 origin: Point { x: area.x0, y: area.y0, z: platform.top - WALL_THICKNESS },
                 size: Dimension { w: area.w(), h: area.h(), d: WALL_THICKNESS },
+                segment_index: ctx.segment_index,
             });
         }
     }
@@ -383,9 +384,10 @@ mod tests {
             teleport_trigger: vec![],
             teleport_destination: vec![],
             env_light: Point { x: 0, y: 0, z: 0 },
+            text_blocks: vec![],
         };
         let start = SegmentPoint { x: -1, y: -1, z: -1 };
-        MapGenerator::new(settings).generate_segment(&mut map_il, start, SegmentDimension { w: 1, h: 4, d: 1 })
+        MapGenerator::new(settings, 0).generate_segment(&mut map_il, start, SegmentDimension { w: 1, h: 4, d: 1 }, 0)
     }
 
     fn paths(course: &Course) -> Vec<Vec<Platform>> {

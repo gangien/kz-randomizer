@@ -1,6 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum MapType {
@@ -42,16 +43,16 @@ pub const MAGIC: &[u8; 8] = b"KZGARAND";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputSettings {
-    major: u32,
-    minor: u32,
-    revision: u32,
-    build: u32,
-    magic: [char; 8],
-    map_type: MapType,
-    difficulty: u8,
+    pub major: u32,
+    pub minor: u32,
+    pub revision: u32,
+    pub build: u32,
+    pub magic: [char; 8],
+    pub map_type: MapType,
+    pub difficulty: u8,
     pub(crate) segments: u8,
-    segment_length: u8,
-    flags: u32,
+    pub segment_length: u8,
+    pub flags: u32,
 }
 
 impl InputSettings {

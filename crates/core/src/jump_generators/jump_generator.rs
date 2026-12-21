@@ -90,6 +90,7 @@ pub struct JumpContext<'a> {
     pub jump_rules: &'a JumpRules,
     pub map_rules:  &'a MapRules,
     pub segments: &'a mut Vec<Segment>,
+    pub segment_index: usize,
 }
 pub trait JumpGenerator {
     fn generate_jumps(&mut self, ctx: &mut JumpContext, segment: Segment);

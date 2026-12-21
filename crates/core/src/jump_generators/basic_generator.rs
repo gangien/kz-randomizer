@@ -90,6 +90,7 @@ impl JumpGenerator for BasicGenerator {
                 block_type: BlockType::Jump,
                 origin: Point { x: snap(cx - half), y: snap(cy - half), z: floor_top },
                 size: Dimension { w: size, h: size, d: top - floor_top },
+                segment_index: ctx.segment_index,
             });
         }
     }
