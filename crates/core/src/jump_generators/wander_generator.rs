@@ -1,5 +1,5 @@
-use crate::map_il_generator::{Segment, WALL_THICKNESS};
-use crate::geometry::{Dimension, Point};
+use crate::map_il_generator::{Segment};
+use crate::geometry::{Dimension, Point, WALL_THICKNESS};
 use crate::map_il::{Block, BlockType};
 use crate::rng::Rng;
 use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
@@ -367,9 +367,10 @@ impl Rect {
 
 #[cfg(test)]
 mod tests {
+    use crate::geometry::{SegmentDimension, SegmentPoint};
     use super::*;
     use crate::map_il::MapIL;
-    use crate::map_il_generator::{MapGenerator, SegmentDimension, SegmentPoint};
+    use crate::map_il_generator::{MapGenerator};
     use crate::rng::SplitMix64;
     use crate::settings::{InputFlags, InputSettings, MapType};
 
