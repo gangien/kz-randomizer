@@ -181,12 +181,12 @@ impl MapIL {
             spawn.write(w)?;
         }
 
-        let segment_indexes: BTreeSet<usize> = self.jump_blocks.iter().map(|b| b.segment_index)
-            .chain(self.text_blocks.iter().map(|b| b.segment_index))
+        let group_ids: BTreeSet<&str> = self.jump_blocks.iter().map(|b| b.group_id.as_str())
+            .chain(self.text_blocks.iter().map(|b| b.group_id.as_str()))
             .collect();
 
-        for index in segment_indexes {
-            let jumps: Vec<&Block> = self.jump_blocks.iter().filter(|b| b.segment_index == index).collect();
+        for group_id in group_ids {
+            let jumps: Vec<&Block> = self.jump_blocks.iter().filter(|b| b.group_id == group_id).collect();
             if !jumps.is_empty() {
                 writeln!(w, "{{")?;
                 writeln!(w, r#""classname" "func_wall""#)?;
@@ -197,7 +197,7 @@ impl MapIL {
                 writeln!(w, "}}")?;
             }
 
-            let texts: Vec<&TextBlock> = self.text_blocks.iter().filter(|b| b.segment_index == index).collect();
+            let texts: Vec<&TextBlock> = self.text_blocks.iter().filter(|b| b.group_id == group_id).collect();
             if !texts.is_empty() {
                 writeln!(w, "{{")?;
                 writeln!(w, r#""classname" "func_illusionary""#)?;

@@ -1,21 +1,12 @@
 use std::collections::HashSet;
 use std::ops::Add;
-use crate::geometry::{Dimension, Point, SegmentDimension, SegmentPoint, SEGMENT_UNIT, WALL_THICKNESS, TEXT_BLOCK_SIDE};
+use crate::geometry::{Dimension, Point, WALL_THICKNESS, TEXT_BLOCK_SIDE};
+use crate::segment::{Segment, SegmentDimension, SegmentPoint, SEGMENT_UNIT};
 use crate::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 use crate::rng::{Rng, SplitMix64};
 use crate::settings::InputSettings;
 use crate::jump_generators::wander_generator::WanderGenerator;
 use crate::jump_generators::jump_generator::{JumpContext, JumpGenerator, JumpRules, MapRules};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Segment {
-    pub(crate) origin: Point,
-    pub(crate) size: Dimension,
-    pub(crate) player_start: Point,
-    pub(crate) player_end: Point,
-    pub segment_point: SegmentPoint,
-    pub segment_dimension: SegmentDimension,
-}
 
 pub struct MapGenerator {
     pub settings: InputSettings, // TODO use the segments, segment length, difficulty and map type
@@ -101,7 +92,7 @@ impl MapGenerator {
             h: 16,
             d: 16,
         },
-        segment_index: ctx.segment_index}, destination: self.next_start_name(segment_index) });
+        group_id: ctx.segment_index.to_string()}, destination: self.next_start_name(segment_index) });
         segment
     }
     fn generate_text_blocks(&self, origin: Point, ctx: &mut JumpContext, str: String, direction: Direction, face_direction: Direction) {
@@ -113,7 +104,7 @@ impl MapGenerator {
                 size: Dimension {d: TEXT_BLOCK_SIDE, h: TEXT_BLOCK_SIDE, w: TEXT_BLOCK_SIDE},
                 direction: face_direction,
                 character: c,
-                segment_index: ctx.segment_index,
+                group_id: ctx.segment_index.to_string(),
             };
             ctx.map_il.text_blocks.push(block);
             match direction {
@@ -140,7 +131,7 @@ impl MapGenerator {
             h: 16,
             d: 16,
         },
-            segment_index: ctx.segment_index,
+            group_id: ctx.segment_index.to_string(),
         }, destination: self.next_start_name(ctx.segment_index) });
         segment
     }
@@ -205,39 +196,39 @@ impl MapGenerator {
                 block_type: BlockType::Floor,
                 origin: Point { x: starting_point.x + WALL_THICKNESS, y: starting_point.y + WALL_THICKNESS, z: starting_point.z},
                 size: Dimension { w: dimension.w - WALL_THICKNESS * 2, h: dimension.h - WALL_THICKNESS * 2, d: WALL_THICKNESS },
-                segment_index: segment_index,
+                group_id: segment_index.to_string(),
             },
             Block {
                 block_type: BlockType::Sky,
                 origin: Point { x: starting_point.x + WALL_THICKNESS, y: starting_point.y + WALL_THICKNESS, z: starting_point.z + dimension.d - WALL_THICKNESS},
                 size: Dimension { w: dimension.w - WALL_THICKNESS * 2, h: dimension.h - WALL_THICKNESS * 2, d: WALL_THICKNESS},
-                segment_index: segment_index,
+                group_id: segment_index.to_string(),
             },
 
             Block {
                 block_type: BlockType::Wall,
                 origin: Point { x: starting_point.x, y: starting_point.y + WALL_THICKNESS, z: starting_point.z },
                 size: Dimension { w: WALL_THICKNESS, h: dimension.h - WALL_THICKNESS * 2, d: dimension.d },
-                segment_index: segment_index,
+                group_id: segment_index.to_string(),
             },
             Block {
                 block_type: BlockType::Wall,
                 origin: Point { x: starting_point.x + dimension.w - WALL_THICKNESS, y: starting_point.y + WALL_THICKNESS, z: starting_point.z },
                 size: Dimension { w: WALL_THICKNESS, h: dimension.h - WALL_THICKNESS * 2, d: dimension.d },
-                segment_index: segment_index,
+                group_id: segment_index.to_string(),
             },
 
             Block {
                 block_type: BlockType::Wall,
                 origin: Point { x: starting_point.x, y: starting_point.y, z: starting_point.z},
                 size: Dimension {  w: dimension.w, h: WALL_THICKNESS, d: dimension.d },
-                segment_index: segment_index,
+                group_id: segment_index.to_string(),
             },
             Block {
                 block_type: BlockType::Wall,
                 origin: Point { x: starting_point.x, y: starting_point.y + dimension.h - WALL_THICKNESS, z: starting_point.z},
                 size: Dimension { w: dimension.w, h: WALL_THICKNESS, d: dimension.d },
-                segment_index: segment_index,
+                group_id: segment_index.to_string(),
             },
         ]);
 

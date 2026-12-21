@@ -8,4 +8,5 @@ pub mod output;
 pub mod pipeline;
 pub mod progress;
 pub mod rng;
+pub mod segment;
 pub mod settings;

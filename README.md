@@ -22,6 +22,9 @@ Public Beta:
   - [ ] Ladder
 - [ ] Info In Start Room
 - [ ] Game Type is Enum
+- [ ] Code Cleanup
+  - [ ] get rid of pub(crate)?
+  - [ ] separate out map il and compilers, the map generators into different crates?
 - [ ] Jump Generators have specific Game types allowed
 - [ ] Clear Steps
   - [ ] Generate Map IL

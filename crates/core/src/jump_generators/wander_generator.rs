@@ -1,4 +1,4 @@
-use crate::map_il_generator::{Segment};
+use crate::segment::Segment;
 use crate::geometry::{Dimension, Point, WALL_THICKNESS};
 use crate::map_il::{Block, BlockType};
 use crate::rng::Rng;
@@ -36,7 +36,7 @@ impl JumpGenerator for WanderGenerator {
                 block_type: BlockType::Jump,
                 origin: Point { x: area.x0, y: area.y0, z: platform.top - WALL_THICKNESS },
                 size: Dimension { w: area.w(), h: area.h(), d: WALL_THICKNESS },
-                segment_index: ctx.segment_index,
+                group_id: ctx.segment_index.to_string(),
             });
         }
     }
@@ -367,7 +367,7 @@ impl Rect {
 
 #[cfg(test)]
 mod tests {
-    use crate::geometry::{SegmentDimension, SegmentPoint};
+    use crate::segment::{SegmentDimension, SegmentPoint};
     use super::*;
     use crate::map_il::MapIL;
     use crate::map_il_generator::{MapGenerator};

@@ -1,6 +1,6 @@
 use crate::geometry::{Dimension, Point};
 use crate::map_il::{Block, BlockType};
-use crate::map_il_generator::Segment;
+use crate::segment::Segment;
 use crate::rng::Rng;
 use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 
@@ -90,7 +90,7 @@ impl JumpGenerator for BasicGenerator {
                 block_type: BlockType::Jump,
                 origin: Point { x: snap(cx - half), y: snap(cy - half), z: floor_top },
                 size: Dimension { w: size, h: size, d: top - floor_top },
-                segment_index: ctx.segment_index,
+                group_id: ctx.segment_index.to_string(),
             });
         }
     }

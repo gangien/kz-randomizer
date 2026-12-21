@@ -1,4 +1,4 @@
-use crate::map_il_generator::Segment;
+use crate::segment::Segment;
 use crate::rng::Rng;
 use crate::map_il::MapIL;
 

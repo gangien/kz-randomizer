@@ -16,7 +16,7 @@ pub struct Block {
     pub(crate) block_type: BlockType,
     pub(crate) origin: Point,
     pub(crate) size: Dimension,
-    pub segment_index: usize,
+    pub group_id: String,
 }
 
 pub struct TextBlock {
@@ -24,7 +24,7 @@ pub struct TextBlock {
     pub size: Dimension,
     pub direction: Direction,
     pub character: char,
-    pub segment_index: usize,
+    pub group_id: String,
 }
 
 pub struct SpawnPoint {
