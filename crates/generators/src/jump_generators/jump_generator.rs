@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE};
 use kz_map_il::map_il::{Block, BlockType, Direction, MapIL, TeleportTrigger, TextBlock};
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::rng::Rng;
@@ -159,40 +159,6 @@ impl JumpContext<'_> {
             destination,
         });
     }
-
-    // Makes the whole floor of a room or level take players back to its start, and adds a pad to start on
-    pub fn add_trigger_floor(&mut self, room: &Segment, destination: String) {
-        let group_id = self.segment_index.to_string();
-        self.map_il.jump_blocks.push(start_pad(room, group_id.clone()));
-        self.map_il.teleport_trigger.push(TeleportTrigger {
-            block: Block {
-                block_type: BlockType::Trigger,
-                origin: IntraSegmentPoint { x: 0, y: 0, z: 0 }.convert(*room),
-                size: Dimension { w: room.size.w - WALL_THICKNESS * 2, h: room.size.h - WALL_THICKNESS * 2, d: TRIGGER_FLOOR_HEIGHT },
-                group_id,
-            },
-            destination,
-        });
-    }
-}
-
-const TRIGGER_FLOOR_HEIGHT: i32 = 8;
-pub const PAD_HEIGHT: i32 = 16;
-const PAD_SIDE: i32 = 128;
-
-// The block that players start on when the floor is a trigger. The middle of it is under `player_start`.
-pub fn start_pad(room: &Segment, group_id: String) -> Block {
-    Block {
-        block_type: BlockType::Jump,
-        origin: IntraSegmentPoint { x: 0, y: 0, z: 0 }.convert(*room),
-        size: Dimension { w: PAD_SIDE, h: PAD_SIDE, d: PAD_HEIGHT },
-        group_id,
-    }
-}
-
-// Where players start on that block
-pub fn start_on_pad(room: &Segment) -> Point {
-    room.player_start + Point { x: 0, y: 0, z: PAD_HEIGHT }
 }
 
 pub trait JumpGenerator {
@@ -203,11 +169,6 @@ pub trait JumpGenerator {
 
     // The size of the room it needs
     fn room(&self) -> SegmentDimension;
-
-    // Where players arrive
-    fn start(&self, segment: &Segment) -> Point {
-        segment.player_start
-    }
 
     // Fills the room, and returns where the teleporter to the next one goes
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String>;

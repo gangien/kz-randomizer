@@ -1,20 +1,16 @@
 pub mod jump_generator;
 pub mod jump_physics;
 pub mod basic_generator;
-pub mod level_generator;
 pub mod maze_generator;
 pub mod wander_generator;
 
 use crate::rng::Rng;
 use crate::settings::GameType;
 use jump_generator::JumpGenerator;
-use level_generator::LevelGenerator;
 use wander_generator::WanderGenerator;
 
-// The generators that jump rooms are made with. A new one only has to be added here.
-pub const ALL: &[&dyn JumpGenerator] = &[&WanderGenerator, &LevelGenerator];
+pub const ALL: &[&dyn JumpGenerator] = &[&WanderGenerator];
 
-// Picks one of these generators that can make rooms for this game
 pub fn pick<'a>(generators: &[&'a dyn JumpGenerator], game_type: GameType, rng: &mut dyn Rng) -> Result<&'a dyn JumpGenerator, String> {
     let allowed: Vec<&dyn JumpGenerator> = generators.iter().copied().filter(|g| g.game_types().contains(&game_type)).collect();
     match allowed.as_slice() {

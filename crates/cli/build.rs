@@ -1,4 +1,3 @@
-// Puts the name and the version in the file properties of the .exe
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     #[cfg(windows)]

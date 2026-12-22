@@ -14,22 +14,17 @@ const STRAFE_START: &str = "strafe_start";
 const LADDER_START: &str = "ladder_start";
 const END_START: &str = "end_start";
 
-// The names the CS2KZ plugin looks for
 const KZ_COURSE_START: &str = "timer_start";
 const KZ_JUMPSTAT_AREA: &str = "timer_jumpstat_area";
 
-// Any wider, and jump blocks could stick into the start zone
 const ZONE_SIDE: i32 = 96;
-// Flat, so that jumping leaves it too
 const START_ZONE_HEIGHT: i32 = 4;
-// Players arrive in this one from a teleporter, a little above the floor. It's high enough to touch them straight away.
 const END_ZONE_HEIGHT: i32 = 32;
 
 pub struct MapGenerator {
     pub settings: InputSettings,
     pub seed: u64,
     pub settings_b64: String,
-    // Goes on the wall of the start room. The settings can come from another version than the one that makes the map.
     pub version: String,
 }
 
@@ -88,10 +83,12 @@ impl MapGenerator {
         let starting_point: Point = segment_point.into();
 
 
-        ctx.map_il.env_light = Point {x: starting_point.x + 2*WALL_THICKNESS, y: starting_point.y + 2*WALL_THICKNESS, z: starting_point.z + 2*WALL_THICKNESS};
+        
 
         let segment_index = SegmentIndex::Start as usize;
         let segment = self.generate_segment(ctx.map_il, segment_point, segment_dimension, segment_index);
+
+        ctx.map_il.env_light = IntraSegmentPoint{x: 2*WALL_THICKNESS, y: 2*WALL_THICKNESS, z:2*WALL_THICKNESS}.convert(segment);
 
         for a in (0 .. 4) {
             for b in (0 .. 4) {
@@ -111,7 +108,6 @@ impl MapGenerator {
         if self.settings.has_flag(InputFlags::Timer) {
             ctx.map_il.timer_clock = Some(IntraSegmentPoint{x: 224, y: 2 * SEGMENT_UNIT - WALL_THICKNESS * 2, z: 56}.convert(segment));
             ctx.map_il.timer_start = Some(IntraSegmentPoint{x: 168, y: 440, z: 56}.convert(segment));
-            // CS2 maps don't have the button yet
             if self.settings.game_type == GameType::CS16 {
                 ctx.map_il.jump_blocks.push(Block {
                     block_type: BlockType::Wall,
@@ -280,12 +276,9 @@ impl MapGenerator {
         Ok(segment)
     }
 
-    // Rows of a ladder and a block to jump to. You leave a ladder at a fixed speed without going up, so the block is
-    // lower. The first six gaps only need a jump, and the last four need ducking, strafing or both.
     fn generate_ladder_segment(&self, ctx: &mut JumpContext) -> Result<Segment, String> {
         let block_length = 128;
         let ladder_width = 64;
-        // Falling from any higher would hurt
         let ladder_height = 152;
         let block_height = 24;
         let gap_step = 4;
@@ -349,7 +342,7 @@ impl MapGenerator {
         let segment = self.generate_segment(ctx.map_il, starting_point, dim, ctx.segment_index);
 
         let exit = generator.generate_jumps(ctx, segment)?;
-        let start = generator.start(&segment);
+        let start = segment.player_start;
         ctx.map_il.teleport_destination.push(TeleportDestination{ name: start_name(ctx.segment_index), origin: start});
         // Not in the start room, because the plugin ignores players who have only just been teleported out of a zone
         if self.settings.game_type == GameType::CS2KZ && ctx.segment_index == SegmentIndex::Jump as usize {
@@ -529,7 +522,6 @@ impl MapGenerator {
 }
 
 
-// On the floor around the place where players arrive, which is a little above it
 fn timer_zone(arrival: Point, height: i32, segment_index: usize) -> Block {
     Block {
         block_type: BlockType::Trigger,
@@ -680,7 +672,6 @@ mod tests {
                 assert_eq!(in_the_way, None, "seed {seed}");
             }
 
-            // They're in the end zone before they land, so the time doesn't depend on the fall
             assert!(end.z < end_zone.origin.z + end_zone.size.d);
         }
     }

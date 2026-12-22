@@ -30,7 +30,6 @@ pub struct TextBlock {
     pub group_id: String,
 }
 
-// A solid block with a ladder on one side
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ladder {
     pub block: Block,
@@ -40,7 +39,6 @@ pub struct Ladder {
 const LADDER_THICKNESS: i32 = 4;
 
 impl Ladder {
-    // The invisible part in front of that side, which is what players climb
     pub fn climbable(&self) -> Block {
         let Block { mut origin, mut size, .. } = self.block;
         match self.direction {
@@ -90,7 +88,6 @@ pub struct MapIL {
     pub timer_clock: Option<Point>,
     pub timer_start: Option<Point>,
     pub timer_end: Option<Point>,
-    // Where the CS2KZ plugin starts and ends a run
     pub start_zone: Option<Block>,
     pub end_zone: Option<Block>,
 }

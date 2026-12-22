@@ -45,14 +45,12 @@ impl fmt::Display for BuildError {
 
 impl Error for BuildError {}
 
-// Makes the map in memory, without needing any config, files or compilers
 pub fn generate(request: &BuildRequest) -> Result<MapIL, BuildError> {
     MapGenerator::new(request.settings, request.seed, request.settings_b64.clone())
         .generate_map()
         .map_err(BuildError::Generate)
 }
 
-// Returns the map file that the game loads
 pub fn build_map(request: &BuildRequest, on_progress: impl FnMut(Progress)) -> Result<PathBuf, BuildError> {
     if !is_valid_map_name(&request.map_name) {
         return Err(BuildError::MapName(request.map_name.clone()));
@@ -71,7 +69,7 @@ fn target_for(game_type: GameType) -> Result<Box<dyn Target>, String> {
 
 fn build_for(target: &dyn Target, request: &BuildRequest, mut on_progress: impl FnMut(Progress)) -> Result<PathBuf, BuildError> {
     let map_name = &request.map_name;
-    target.check(map_name).map_err(BuildError::Check)?;
+    target.check().map_err(BuildError::Check)?;
 
     on_progress(Progress::Generating);
     let map_il = generate(request)?;
@@ -87,7 +85,6 @@ fn keep_files(build_dir: &mut BuildDir, error: TargetError) -> TargetError {
     format!("{error}\nThe files of this build are kept for a day, in {}", build_dir.source().display()).into()
 }
 
-// What to type in the game's console to play a map that build_map installed
 pub fn load_command(installed: &Path) -> String {
     format!("map {}", installed.file_stem().unwrap_or_default().display())
 }
@@ -123,7 +120,6 @@ mod tests {
         BuildRequest { settings, seed, map_name: "test".to_string(), settings_b64: settings.to_base64() }
     }
 
-    // FNV-1a, because the standard library's hash can change between Rust versions
     struct Hash(u64);
 
     impl Write for Hash {
@@ -139,7 +135,6 @@ mod tests {
         }
     }
 
-    // Writes down the steps it's asked to do, and fails at one of them
     struct FakeTarget {
         dir: tempfile::TempDir,
         steps: RefCell<Vec<&'static str>>,
@@ -154,7 +149,7 @@ mod tests {
     }
 
     impl Target for FakeTarget {
-        fn check(&self, _map_name: &str) -> Result<(), TargetError> {
+        fn check(&self) -> Result<(), TargetError> {
             self.step("check")
         }
 
@@ -211,7 +206,6 @@ mod tests {
             assert_eq!(message.lines().next(), Some(error));
             assert_eq!(*target.steps.borrow(), all[..=i]);
 
-            // From compiling on, there are files that can help to find out what went wrong
             let kept: Vec<PathBuf> = fs::read_dir(&target.dir).unwrap().map(|entry| entry.unwrap().path()).collect();
             assert_eq!(kept.len(), if i < 2 { 0 } else { 1 });
             assert!(kept.iter().all(|dir| message.contains(&dir.display().to_string())), "{message}");
@@ -239,7 +233,6 @@ mod tests {
         }
     }
 
-    // The version is on a wall, both by itself and in the settings string, so a new one would change the saved maps
     fn generate_without_version(request: &BuildRequest) -> MapIL {
         let settings = InputSettings { major: 0, minor: 0, revision: 0, build: 0, ..request.settings };
         let generator = MapGenerator::new(settings, request.seed, settings.to_base64());
@@ -249,9 +242,9 @@ mod tests {
     #[test]
     fn a_seed_keeps_giving_the_same_map() {
         let saved_maps = [
-            (GameType::CS16, 0xe5ab072ffc6f2893),
-            (GameType::CS2KZ, 0xf3dde02d29394576),
-            (GameType::CS2Vanilla, 0x1e4a8817eeddc293),
+            (GameType::CS16, 0xaa3c3d1ff81c1a07),
+            (GameType::CS2KZ, 0xc18f63487e5200f6),
+            (GameType::CS2Vanilla, 0x8b5e7ed954b2821e),
         ];
         for (game_type, saved) in saved_maps {
             let map_il = generate_without_version(&request(game_type, 3, every_flag(), 1234));
@@ -273,7 +266,6 @@ mod tests {
         assert!(text.contains(&format!("Version: {VERSION}")) && text.contains(&request.settings_b64), "{text}");
     }
 
-    // The game works out which way a ladder faces from the middle of its entity, so two in one would break both
     #[test]
     fn every_ladder_is_written_on_its_own() {
         let flags = FEWEST_FLAGS | 1 << InputFlags::LadderRoom as u32;
@@ -289,7 +281,6 @@ mod tests {
             for game_type in [GameType::CS2KZ, GameType::CS2Vanilla] {
                 let mut map = vec![];
                 source2::write_vmap(&mut map, &generate(&request(game_type, 2, flags, 1)).unwrap()).unwrap();
-                // Once for each ladder, and once in the list of everything the map uses
                 let uses = String::from_utf8(map).unwrap().matches("toolsinvisibleladder.vmat").count();
                 assert_eq!(uses, if ladders == 0 { 0 } else { ladders + 1 });
             }

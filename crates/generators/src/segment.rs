@@ -4,10 +4,6 @@ use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
 
 pub const SEGMENT_UNIT: i32 = 512;
 
-// From the floor of one level to the floor of the next
-const LEVEL_HEIGHT: i32 = 224;
-const LEVELS: i32 = 2;
-
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentIndex {
@@ -30,32 +26,11 @@ pub struct Segment {
     pub segment_dimension: SegmentDimension,
 }
 
-// The teleport destination at the start of a room
 pub fn start_name(segment_index: usize) -> String {
     format!("seg{segment_index}_start")
 }
 
-// The first level starts where its room does
-pub fn level_start_name(segment_index: usize, level: i32) -> String {
-    if level == 0 { start_name(segment_index) } else { format!("seg{segment_index}_l{}_start", level + 1) }
-}
-
 impl Segment {
-    // One of the two levels in a room that's one segment high, as if it were a room of its own.
-    // The floor of the second level is the ceiling of the first.
-    pub fn level(&self, level: i32) -> Segment {
-        let up = Point { x: 0, y: 0, z: level * LEVEL_HEIGHT };
-        let height = if level == LEVELS - 1 { self.size.d - up.z } else { LEVEL_HEIGHT + WALL_THICKNESS };
-        let origin = self.origin + up;
-        Segment {
-            origin,
-            size: Dimension { d: height, ..self.size },
-            player_start: self.player_start + up,
-            player_end: Point { z: origin.z + height - WALL_THICKNESS * 2, ..self.player_end },
-            ..*self
-        }
-    }
-
     // The opposite of `IntraSegmentPoint::convert`
     pub fn point_inside(&self, point: Point) -> IntraSegmentPoint {
         IntraSegmentPoint {

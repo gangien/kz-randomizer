@@ -7,7 +7,6 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use crate::build_dir::BuildDir;
 use crate::config::path_var;
-use crate::installed_maps::InstalledMaps;
 use kz_map_il::map_il::MapIL;
 use crate::output::{goldsrc, source2};
 use crate::progress::Progress;
@@ -26,7 +25,7 @@ pub type TargetError = Box<dyn Error + Send + Sync>;
 // An engine that maps can be built for. A build calls these in this order.
 pub trait Target {
     // Looks for anything that would stop the build, without changing any files
-    fn check(&self, map_name: &str) -> Result<(), TargetError>;
+    fn check(&self) -> Result<(), TargetError>;
     // Returns the temporary folder that the map is in
     fn write(&self, map_il: &MapIL, map_name: &str) -> Result<BuildDir, TargetError>;
     // Returns the compiled map, which is still in the temporary folder
@@ -38,7 +37,6 @@ pub trait Target {
 pub struct GoldSrc {
     pub sdhlt_tools_dir: PathBuf,
     pub cstrike_dir: PathBuf,
-    pub installed_maps: InstalledMaps,
 }
 
 impl GoldSrc {
@@ -46,7 +44,6 @@ impl GoldSrc {
         Ok(GoldSrc {
             sdhlt_tools_dir: path_var("SDHLT_TOOLS_DIR")?,
             cstrike_dir: path_var("CSTRIKE_DIR")?,
-            installed_maps: installed_maps()?,
         })
     }
 
@@ -56,7 +53,7 @@ impl GoldSrc {
 }
 
 impl Target for GoldSrc {
-    fn check(&self, map_name: &str) -> Result<(), TargetError> {
+    fn check(&self) -> Result<(), TargetError> {
         for (_, exe, _) in SDHLT_STEPS {
             let tool = self.sdhlt_tools_dir.join(exe);
             if !tool.is_file() {
@@ -67,7 +64,7 @@ impl Target for GoldSrc {
         if !maps.is_dir() {
             return Err(format!("there is no folder {}; check CSTRIKE_DIR", maps.display()).into());
         }
-        self.installed_maps.check(&self.installed(map_name))
+        Ok(())
     }
 
     fn write(&self, map_il: &MapIL, map_name: &str) -> Result<BuildDir, TargetError> {
@@ -96,18 +93,17 @@ impl Target for GoldSrc {
     }
 
     fn install(&self, compiled: &Path, map_name: &str) -> Result<PathBuf, TargetError> {
-        install_map(&self.installed_maps, compiled, self.installed(map_name))
+        install_map(compiled, self.installed(map_name))
     }
 }
 
 pub struct Source2 {
     pub cs2_dir: PathBuf,
-    pub installed_maps: InstalledMaps,
 }
 
 impl Source2 {
     pub fn from_env() -> Result<Source2, String> {
-        Ok(Source2 { cs2_dir: path_var("CS2_DIR")?, installed_maps: installed_maps()? })
+        Ok(Source2 { cs2_dir: path_var("CS2_DIR")? })
     }
 
     fn game(&self) -> PathBuf {
@@ -124,12 +120,12 @@ impl Source2 {
 }
 
 impl Target for Source2 {
-    fn check(&self, map_name: &str) -> Result<(), TargetError> {
+    fn check(&self) -> Result<(), TargetError> {
         let compiler = self.compiler();
         if !compiler.is_file() {
             return Err(format!("{} is missing; install the CS2 Workshop Tools and check CS2_DIR", compiler.display()).into());
         }
-        self.installed_maps.check(&self.installed(map_name))
+        Ok(())
     }
 
     fn write(&self, map_il: &MapIL, map_name: &str) -> Result<BuildDir, TargetError> {
@@ -171,7 +167,7 @@ impl Target for Source2 {
     }
 
     fn install(&self, compiled: &Path, map_name: &str) -> Result<PathBuf, TargetError> {
-        install_map(&self.installed_maps, compiled, self.installed(map_name))
+        install_map(compiled, self.installed(map_name))
     }
 }
 
@@ -180,12 +176,7 @@ fn lowercase_name(map_name: &str, extension: &str) -> String {
     format!("{}.{extension}", map_name.to_ascii_lowercase())
 }
 
-fn installed_maps() -> Result<InstalledMaps, String> {
-    Ok(InstalledMaps::new(path_var("LOCALAPPDATA")?.join("KZRandomizer").join("installed_maps.txt")))
-}
-
-fn install_map(installed_maps: &InstalledMaps, compiled: &Path, to: PathBuf) -> Result<PathBuf, TargetError> {
-    installed_maps.claim(&to)?;
+fn install_map(compiled: &Path, to: PathBuf) -> Result<PathBuf, TargetError> {
     fs::copy(compiled, &to).map_err(|e| format!("couldn't copy {} to {}: {e}", compiled.display(), to.display()))?;
     Ok(to)
 }
@@ -225,12 +216,11 @@ mod tests {
         GoldSrc {
             sdhlt_tools_dir: dir.path().join("tools"),
             cstrike_dir: dir.path().join("cstrike"),
-            installed_maps: InstalledMaps::new(dir.path().join("list.txt")),
         }
     }
 
     fn source2_in(dir: &TempDir) -> Source2 {
-        Source2 { cs2_dir: dir.path().join("cs2"), installed_maps: InstalledMaps::new(dir.path().join("list.txt")) }
+        Source2 { cs2_dir: dir.path().join("cs2") }
     }
 
     fn add_file(file: &Path) {
@@ -247,49 +237,38 @@ mod tests {
         let dir = tempdir().unwrap();
         let target = goldsrc_in(&dir);
         for (_, exe, _) in SDHLT_STEPS {
-            let message = error(target.check("test"));
+            let message = error(target.check());
             assert!(message.contains(exe) && message.contains("SDHLT_TOOLS_DIR"), "{message}");
             add_file(&target.sdhlt_tools_dir.join(exe));
         }
-        assert!(error(target.check("test")).contains("CSTRIKE_DIR"));
+        assert!(error(target.check()).contains("CSTRIKE_DIR"));
         fs::create_dir_all(target.cstrike_dir.join("maps")).unwrap();
-        assert!(target.check("test").is_ok());
+        assert!(target.check().is_ok());
     }
 
     #[test]
     fn source2_needs_the_workshop_tools() {
         let dir = tempdir().unwrap();
         let target = source2_in(&dir);
-        assert!(error(target.check("test")).contains("Workshop Tools"));
+        assert!(error(target.check()).contains("Workshop Tools"));
         add_file(&target.compiler());
-        assert!(target.check("test").is_ok());
+        assert!(target.check().is_ok());
         assert!(!target.cs2_dir.join("content").exists(), "a check shouldn't make folders");
     }
 
-    // Installs a map twice, and tries to replace one that was already there
-    fn check_replacing(target: &dyn Target, compiled: &Path, theirs: &Path) {
-        add_file(compiled);
-        add_file(theirs);
-        assert!(error(target.check("de_dust2")).contains("already exists"));
-        assert!(target.install(compiled, "de_dust2").is_err());
-
-        for _ in 0..2 {
-            assert!(target.check("KZ_Mine").is_ok());
-            assert!(target.install(compiled, "KZ_Mine").unwrap().is_file());
-        }
-    }
-
     #[test]
-    fn a_build_only_replaces_our_own_maps() {
+    fn installing_a_map_replaces_the_old_one() {
         let dir = tempdir().unwrap();
-        let target = goldsrc_in(&dir);
-        SDHLT_STEPS.iter().for_each(|(_, exe, _)| add_file(&target.sdhlt_tools_dir.join(exe)));
-        check_replacing(&target, &dir.path().join("a.bsp"), &target.cstrike_dir.join("maps").join("de_dust2.bsp"));
-
-        let dir = tempdir().unwrap();
-        let target = source2_in(&dir);
-        add_file(&target.compiler());
-        check_replacing(&target, &dir.path().join("a.vpk"), &target.game().join("csgo").join("maps").join("de_dust2.vpk"));
+        let (goldsrc, source2) = (goldsrc_in(&dir), source2_in(&dir));
+        let compiled = dir.path().join("compiled");
+        for (target, installed) in [(&goldsrc as &dyn Target, goldsrc.installed("KZ_Mine")), (&source2, source2.installed("KZ_Mine"))] {
+            add_file(&installed);
+            for contents in ["first", "second"] {
+                fs::write(&compiled, contents).unwrap();
+                assert_eq!(target.install(&compiled, "KZ_Mine").unwrap(), installed);
+                assert_eq!(fs::read_to_string(&installed).unwrap(), contents);
+            }
+        }
     }
 
     #[test]
