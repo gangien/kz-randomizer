@@ -4,7 +4,7 @@ use std::ops::Sub;
 pub const WALL_THICKNESS: i32 = 32;
 pub const TEXT_BLOCK_SIDE: i32 = 16;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Point {
     pub x: i32,
     pub y: i32,

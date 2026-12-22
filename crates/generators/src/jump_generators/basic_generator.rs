@@ -1,6 +1,6 @@
-use crate::geometry::{Dimension, Point};
-use crate::map_il::{Block, BlockType};
-use crate::segment::Segment;
+use kz_map_il::geometry::{Dimension, Point};
+use kz_map_il::map_il::{Block, BlockType};
+use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::rng::Rng;
 use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 
@@ -18,7 +18,11 @@ const MIN_LEG: i32 = MAX_SIZE + MIN_FIT_GAP;
 pub struct BasicGenerator;
 
 impl JumpGenerator for BasicGenerator {
-    fn generate_jumps(&mut self, ctx: &mut JumpContext, segment: Segment) {
+    fn room(&self) -> SegmentDimension {
+        SegmentDimension { w: 1, h: 4, d: 1 }
+    }
+
+    fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String> {
         let rules = ctx.jump_rules;
 
         let inset = WALL_THICKNESS + WALL_CLEARANCE + MAX_SIZE / 2;
@@ -93,6 +97,8 @@ impl JumpGenerator for BasicGenerator {
                 group_id: ctx.segment_index.to_string(),
             });
         }
+        // On the last block
+        Ok(segment.get_end_intra_segment_point() - IntraSegmentPoint { x: 80, y: 80, z: 80 })
     }
 }
 

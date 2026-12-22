@@ -4,18 +4,21 @@ use std::io;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use crate::geometry::{Dimension, Point};
-use crate::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
+use kz_map_il::geometry::{Dimension, Point};
+use kz_map_il::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 
 const FLOOR_MATERIAL: &str = "materials/dev/dev_measuregeneric01b.vmat";
 const WALL_MATERIAL: &str = "materials/dev/reflectivity_30.vmat";
 const JUMP_MATERIAL: &str = "materials/dev/dev_measuregeneric01.vmat";
 const SKYBOX_MATERIAL: &str = "materials/tools/toolsskybox.vmat";
 const TRIGGER_MATERIAL: &str = "materials/tools/toolstrigger.vmat";
+const LADDER_MATERIAL: &str = "materials/tools/toolsinvisibleladder.vmat";
 const SKY: &str = "materials/skybox/sky_de_dust2.vmat";
 
 const WHITE: &str = "255 255 255 255";
 const JUMP_TINT: &str = "255 160 60 255";
+const START_TINT: &str = "60 220 90 255";
+const END_TINT: &str = "230 60 60 255";
 
 const CEILING_NITS: &str = "12";
 
@@ -222,7 +225,7 @@ impl<W: Write> Dmx<W> {
         self.list("edgeVertexDataIndices", "int_array", 0..24)?;
         self.list("faceEdgeIndices", "int_array", FACE_HALF_EDGES)?;
         self.list("faceDataIndices", "int_array", 0..6)?;
-        self.list("materials", "string_array", [block.get_material()])?;
+        self.list("materials", "string_array", [material(block)])?;
 
         self.open_streams("vertexData", 8)?;
         self.stream("position", 3, "vector3_array", (0..8).map(|i| vector(corner(i))))?;
@@ -261,55 +264,63 @@ impl<W: Write> Dmx<W> {
 
         self.value("disableShadows", "bool", !shadows as u8)?;
         self.value("bakelighting", "bool", 1)?;
-        self.value("tintColor", "color", block.get_tint())?;
+        self.value("tintColor", "color", tint(block))?;
         self.value("physicsType", "string", "default")?;
         self.transform(&vector(middle), "0 0 0")?;
         self.close()
     }
 }
 
-impl Block {
-    fn get_material(&self) -> &'static str {
-        match self.block_type {
-            BlockType::Jump | BlockType::Bhop => JUMP_MATERIAL,
-            BlockType::Structure | BlockType::Floor => FLOOR_MATERIAL,
-            BlockType::Sky => SKYBOX_MATERIAL,
-            BlockType::Wall => WALL_MATERIAL,
-            BlockType::Trigger => TRIGGER_MATERIAL,
-        }
-    }
-
-    fn get_tint(&self) -> &'static str {
-        match self.block_type {
-            BlockType::Jump | BlockType::Bhop => JUMP_TINT,
-            _ => WHITE,
-        }
+fn material(block: &Block) -> &'static str {
+    match block.block_type {
+        BlockType::Jump | BlockType::Bhop | BlockType::StartPad | BlockType::EndPad => JUMP_MATERIAL,
+        BlockType::Structure | BlockType::Floor => FLOOR_MATERIAL,
+        BlockType::Sky => SKYBOX_MATERIAL,
+        BlockType::Wall => WALL_MATERIAL,
+        BlockType::Trigger => TRIGGER_MATERIAL,
+        BlockType::Ladder => LADDER_MATERIAL,
     }
 }
 
-impl SpawnPoint {
-    fn write_vmap(&self, dmx: &mut Dmx<impl Write>, class: &str) -> io::Result<()> {
-        let origin = [self.origin.x as f64, self.origin.y as f64, self.origin.z as f64 + 8.0];
-        dmx.entity(class, origin, "0 90 0", &[("priority", "0".into()), ("enabled", "1".into())], None)
+fn tint(block: &Block) -> &'static str {
+    match block.block_type {
+        BlockType::Jump | BlockType::Bhop => JUMP_TINT,
+        BlockType::StartPad => START_TINT,
+        BlockType::EndPad => END_TINT,
+        _ => WHITE,
     }
 }
 
-impl TeleportTrigger {
-    fn write_vmap(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
-        let origin = center(self.block.origin, self.block.size);
-        dmx.entity("trigger_teleport", origin, "0 0 0", &[
-            ("target", self.destination.clone()),
-            ("spawnflags", "1".into()),
-            ("StartDisabled", "0".into()),
-        ], Some(&self.block))
-    }
+fn write_spawn(dmx: &mut Dmx<impl Write>, spawn: &SpawnPoint, class: &str) -> io::Result<()> {
+    let origin = [spawn.origin.x as f64, spawn.origin.y as f64, spawn.origin.z as f64 + 8.0];
+    dmx.entity(class, origin, "0 90 0", &[("priority", "0".into()), ("enabled", "1".into())], None)
 }
 
-impl TeleportDestination {
-    fn write_vmap(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
-        let origin = [self.origin.x as f64, self.origin.y as f64, self.origin.z as f64];
-        dmx.entity("info_teleport_destination", origin, "0 90 0", &[("targetname", self.name.clone())], None)
-    }
+fn write_teleport_trigger(dmx: &mut Dmx<impl Write>, trigger: &TeleportTrigger) -> io::Result<()> {
+    let origin = center(trigger.block.origin, trigger.block.size);
+    dmx.entity("trigger_teleport", origin, "0 0 0", &[
+        ("target", trigger.destination.clone()),
+        ("spawnflags", "1".into()),
+        ("StartDisabled", "0".into()),
+    ], Some(&trigger.block))
+}
+
+// The CS2KZ plugin finds a zone by its name. The pad only shows where it is, so it isn't solid.
+fn write_timer_zone(dmx: &mut Dmx<impl Write>, zone: &Block, name: &str, pad_type: BlockType) -> io::Result<()> {
+    dmx.entity("trigger_multiple", center(zone.origin, zone.size), "0 0 0", &[
+        ("targetname", name.into()),
+        ("spawnflags", "1".into()),
+        ("StartDisabled", "0".into()),
+        ("wait", "1".into()),
+    ], Some(zone))?;
+
+    let pad = Block { block_type: pad_type, size: Dimension { d: 1, ..zone.size }, ..zone.clone() };
+    dmx.entity("func_brush", center(pad.origin, pad.size), "0 0 0", &[("Solidity", "1".into())], Some(&pad))
+}
+
+fn write_teleport_destination(dmx: &mut Dmx<impl Write>, destination: &TeleportDestination) -> io::Result<()> {
+    let origin = [destination.origin.x as f64, destination.origin.y as f64, destination.origin.z as f64];
+    dmx.entity("info_teleport_destination", origin, "0 90 0", &[("targetname", destination.name.clone())], None)
 }
 
 // The way a line of text runs on a face, seen from in front of it, and the yaw that points it that way
@@ -355,180 +366,198 @@ struct Room {
     max: Point,
 }
 
-impl MapIL {
-    pub fn to_vmap_file(&self, filename: impl AsRef<Path>) -> io::Result<()> {
-        let mut dmx = Dmx { w: BufWriter::new(File::create(filename)?), last_id: 0, last_node: 0, needs_comma: false };
-        writeln!(dmx.w, "<!-- dmx encoding keyvalues2 4 format vmap 40 -->")?;
-        writeln!(dmx.w, r#""$prefix_element$""#)?;
-        dmx.open_id()?;
-        dmx.list("map_asset_references", "string_array", [FLOOR_MATERIAL, WALL_MATERIAL, JUMP_MATERIAL, SKYBOX_MATERIAL, TRIGGER_MATERIAL, SKY])?;
-        dmx.close()?;
+pub fn to_vmap_file(map_il: &MapIL, filename: impl AsRef<Path>) -> io::Result<()> {
+    let mut w = BufWriter::new(File::create(filename)?);
+    write_vmap(&mut w, map_il)?;
+    w.flush()
+}
 
-        writeln!(dmx.w, r#""CMapRootElement""#)?;
-        dmx.open_id()?;
-        dmx.value("isprefab", "bool", 0)?;
-        dmx.value("editorbuild", "int", 9715)?;
-        dmx.value("editorversion", "int", 400)?;
-        dmx.value("itemFile", "string", "")?;
-        dmx.open("defaultcamera", "CStoredCamera")?;
-        dmx.value("position", "vector3", "0 0 0")?;
-        dmx.value("lookat", "vector3", "0 1 0")?;
-        dmx.close()?;
-        dmx.open("3dcameras", "CStoredCameras")?;
-        dmx.value("activecamera", "int", -1)?;
-        dmx.empty_items("cameras")?;
-        dmx.close()?;
-        dmx.open("world", "CMapWorld")?;
-        dmx.node_ids()?;
-        dmx.open_items("children")?;
-        self.write_vmap(&mut dmx)?;
-        dmx.close_items()?;
-        dmx.variables()?;
-        dmx.properties(&[
-            ("classname", "worldspawn".into()),
-            ("skyname", "sky_day01_01".into()),
-            ("startdark", "0".into()),
-            ("pvstype", "0".into()),
-            ("baked_light_index_min", "0".into()),
-            ("baked_light_index_max", "256".into()),
-            ("max_lightmap_resolution", "0".into()),
-            ("lightmap_queries", "1".into()),
-        ])?;
-        dmx.value("nextDecalID", "int", 0)?;
-        dmx.value("fixupEntityNames", "bool", 1)?;
-        dmx.value("mapUsageType", "string", "standard")?;
-        dmx.transform("0 0 0", "0 0 0")?;
-        dmx.close()?;
-
-        dmx.open("visbility", "CVisibilityMgr")?;
-        dmx.node_ids()?;
-        dmx.empty_items("children")?;
-        dmx.variables()?;
-        dmx.empty_items("nodes")?;
-        dmx.list("hiddenFlags", "int_array", [0; 0])?;
-        dmx.transform("0 0 0", "0 0 0")?;
-        dmx.close()?;
-        dmx.open("mapVariables", "CMapVariableSet")?;
-        for name in ["variableNames", "variableValues", "variableTypeNames", "variableTypeParameters"] {
-            dmx.list(name, "string_array", [""; 0])?;
-        }
-        dmx.empty_items("m_ChoiceGroups")?;
-        dmx.close()?;
-        dmx.open("rootSelectionSet", "CMapSelectionSet")?;
-        dmx.empty_items("children")?;
-        dmx.value("selectionSetName", "string", "")?;
-        dmx.value("selectionSetData", "element", "")?;
-        dmx.close()?;
-        dmx.empty_items("m_ReferencedMeshSnapshots")?;
-        dmx.value("m_bIsCordoning", "bool", 0)?;
-        dmx.value("m_bCordonsVisible", "bool", 0)?;
-        dmx.empty_items("nodeInstanceData")?;
-        dmx.close()?;
-        dmx.w.flush()
+pub fn write_vmap(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
+    let mut dmx = Dmx { w, last_id: 0, last_node: 0, needs_comma: false };
+    writeln!(dmx.w, "<!-- dmx encoding keyvalues2 4 format vmap 40 -->")?;
+    writeln!(dmx.w, r#""$prefix_element$""#)?;
+    dmx.open_id()?;
+    let mut materials = vec![FLOOR_MATERIAL, WALL_MATERIAL, JUMP_MATERIAL, SKYBOX_MATERIAL, TRIGGER_MATERIAL, SKY];
+    if !map_il.ladders.is_empty() {
+        materials.push(LADDER_MATERIAL);
     }
+    dmx.list("map_asset_references", "string_array", materials)?;
+    dmx.close()?;
 
-    fn write_vmap(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
-        for block in &self.blocks {
-            dmx.mesh(block, true)?;
-        }
-        for block in &self.jump_blocks {
-            dmx.mesh(block, false)?;
-        }
-        for (i, spawn) in self.spawns.iter().enumerate() {
-            let class = if i % 2 == 0 { "info_player_terrorist" } else { "info_player_counterterrorist" };
-            spawn.write_vmap(dmx, class)?;
-        }
-        for trigger in &self.teleport_trigger {
-            trigger.write_vmap(dmx)?;
-        }
-        for destination in &self.teleport_destination {
-            destination.write_vmap(dmx)?;
-        }
-        self.write_texts(dmx)?;
-        self.write_lights(dmx)
+    writeln!(dmx.w, r#""CMapRootElement""#)?;
+    dmx.open_id()?;
+    dmx.value("isprefab", "bool", 0)?;
+    dmx.value("editorbuild", "int", 9715)?;
+    dmx.value("editorversion", "int", 400)?;
+    dmx.value("itemFile", "string", "")?;
+    dmx.open("defaultcamera", "CStoredCamera")?;
+    dmx.value("position", "vector3", "0 0 0")?;
+    dmx.value("lookat", "vector3", "0 1 0")?;
+    dmx.close()?;
+    dmx.open("3dcameras", "CStoredCameras")?;
+    dmx.value("activecamera", "int", -1)?;
+    dmx.empty_items("cameras")?;
+    dmx.close()?;
+    dmx.open("world", "CMapWorld")?;
+    dmx.node_ids()?;
+    dmx.open_items("children")?;
+    write_world(&mut dmx, map_il)?;
+    dmx.close_items()?;
+    dmx.variables()?;
+    dmx.properties(&[
+        ("classname", "worldspawn".into()),
+        ("skyname", "sky_day01_01".into()),
+        ("startdark", "0".into()),
+        ("pvstype", "0".into()),
+        ("baked_light_index_min", "0".into()),
+        ("baked_light_index_max", "256".into()),
+        ("max_lightmap_resolution", "0".into()),
+        ("lightmap_queries", "1".into()),
+    ])?;
+    dmx.value("nextDecalID", "int", 0)?;
+    dmx.value("fixupEntityNames", "bool", 1)?;
+    dmx.value("mapUsageType", "string", "standard")?;
+    dmx.transform("0 0 0", "0 0 0")?;
+    dmx.close()?;
+
+    dmx.open("visbility", "CVisibilityMgr")?;
+    dmx.node_ids()?;
+    dmx.empty_items("children")?;
+    dmx.variables()?;
+    dmx.empty_items("nodes")?;
+    dmx.list("hiddenFlags", "int_array", [0; 0])?;
+    dmx.transform("0 0 0", "0 0 0")?;
+    dmx.close()?;
+    dmx.open("mapVariables", "CMapVariableSet")?;
+    for name in ["variableNames", "variableValues", "variableTypeNames", "variableTypeParameters"] {
+        dmx.list(name, "string_array", [""; 0])?;
     }
+    dmx.empty_items("m_ChoiceGroups")?;
+    dmx.close()?;
+    dmx.open("rootSelectionSet", "CMapSelectionSet")?;
+    dmx.empty_items("children")?;
+    dmx.value("selectionSetName", "string", "")?;
+    dmx.value("selectionSetData", "element", "")?;
+    dmx.close()?;
+    dmx.empty_items("m_ReferencedMeshSnapshots")?;
+    dmx.value("m_bIsCordoning", "bool", 0)?;
+    dmx.value("m_bCordonsVisible", "bool", 0)?;
+    dmx.empty_items("nodeInstanceData")?;
+    dmx.close()
+}
 
-    // Blocks that read on from each other become one line of text
-    fn write_texts(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
-        let mut blocks = self.text_blocks.iter().peekable();
-        while let Some(first) = blocks.next() {
-            let mut message = first.character.to_string();
-            let only_face = first.directions.iter().next().filter(|_| first.directions.len() == 1);
-            if let Some((right, _)) = only_face.and_then(|face| reading_direction(*face)) {
-                let mut last = first;
-                while let Some(next) = blocks.next_if(|next| {
-                    let step = last.size.w;
-                    next.directions == last.directions
-                        && next.origin == last.origin + Point { x: right.x * step, y: right.y * step, z: 0 }
-                }) {
-                    message.push(next.character);
-                    last = next;
-                }
+fn write_world(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
+    for block in &map_il.blocks {
+        dmx.mesh(block, true)?;
+    }
+    for block in &map_il.jump_blocks {
+        dmx.mesh(block, false)?;
+    }
+    // The material is what makes a mesh climbable
+    for ladder in &map_il.ladders {
+        dmx.mesh(&ladder.block, false)?;
+        dmx.mesh(&ladder.climbable(), false)?;
+    }
+    for (i, spawn) in map_il.spawns.iter().enumerate() {
+        let class = if i % 2 == 0 { "info_player_terrorist" } else { "info_player_counterterrorist" };
+        write_spawn(dmx, spawn, class)?;
+    }
+    for trigger in &map_il.teleport_trigger {
+        write_teleport_trigger(dmx, trigger)?;
+    }
+    for destination in &map_il.teleport_destination {
+        write_teleport_destination(dmx, destination)?;
+    }
+    if let Some(zone) = &map_il.start_zone {
+        write_timer_zone(dmx, zone, "timer_startzone", BlockType::StartPad)?;
+    }
+    if let Some(zone) = &map_il.end_zone {
+        write_timer_zone(dmx, zone, "timer_endzone", BlockType::EndPad)?;
+    }
+    write_texts(dmx, map_il)?;
+    write_lights(dmx, map_il)
+}
+
+// Blocks that read on from each other become one line of text
+fn write_texts(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
+    let mut blocks = map_il.text_blocks.iter().peekable();
+    while let Some(first) = blocks.next() {
+        let mut message = first.character.to_string();
+        let only_face = first.directions.iter().next().filter(|_| first.directions.len() == 1);
+        if let Some((right, _)) = only_face.and_then(|face| reading_direction(*face)) {
+            let mut last = first;
+            while let Some(next) = blocks.next_if(|next| {
+                let step = last.size.w;
+                next.directions == last.directions
+                    && next.origin == last.origin + Point { x: right.x * step, y: right.y * step, z: 0 }
+            }) {
+                message.push(next.character);
+                last = next;
             }
-            for face in [Direction::North, Direction::East, Direction::South, Direction::West] {
-                if first.directions.contains(&face) {
-                    write_text(dmx, first, face, &message)?;
-                }
+        }
+        for face in [Direction::North, Direction::East, Direction::South, Direction::West] {
+            if first.directions.contains(&face) {
+                write_text(dmx, first, face, &message)?;
             }
         }
-        Ok(())
     }
+    Ok(())
+}
 
-    fn rooms(&self) -> BTreeMap<&str, Room> {
-        let mut rooms: BTreeMap<&str, Room> = BTreeMap::new();
-        for block in &self.blocks {
-            let min = block.origin;
-            let max = min + block.size;
-            let room = rooms.entry(&block.group_id).or_insert(Room { min, max });
-            room.min = Point { x: room.min.x.min(min.x), y: room.min.y.min(min.y), z: room.min.z.min(min.z) };
-            room.max = Point { x: room.max.x.max(max.x), y: room.max.y.max(max.y), z: room.max.z.max(max.z) };
-        }
-        rooms
+fn rooms(map_il: &MapIL) -> BTreeMap<&str, Room> {
+    let mut rooms: BTreeMap<&str, Room> = BTreeMap::new();
+    for block in &map_il.blocks {
+        let min = block.origin;
+        let max = min + block.size;
+        let room = rooms.entry(&block.group_id).or_insert(Room { min, max });
+        room.min = Point { x: room.min.x.min(min.x), y: room.min.y.min(min.y), z: room.min.z.min(min.z) };
+        room.max = Point { x: room.max.x.max(max.x), y: room.max.y.max(max.y), z: room.max.z.max(max.z) };
     }
+    rooms
+}
 
-    fn write_lights(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
-        let above = [self.env_light.x as f64, self.env_light.y as f64, self.env_light.z as f64];
-        dmx.entity("env_sky", above, "0 0 0", &[
-            ("targetname", "sky".into()),
-            ("skyname", SKY.into()),
-            ("tint_color", "255 255 255".into()),
-            ("brightnessscale", "1.0".into()),
+fn write_lights(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
+    let above = [map_il.env_light.x as f64, map_il.env_light.y as f64, map_il.env_light.z as f64];
+    dmx.entity("env_sky", above, "0 0 0", &[
+        ("targetname", "sky".into()),
+        ("skyname", SKY.into()),
+        ("tint_color", "255 255 255".into()),
+        ("brightnessscale", "1.0".into()),
+    ], None)?;
+    // Rooms are stacked, so sunlight would only reach the top ones. Each room gets its own light under the sky.
+    for sky in map_il.blocks.iter().filter(|b| matches!(b.block_type, BlockType::Sky)) {
+        let middle = center(sky.origin, sky.size);
+        dmx.entity("light_rect", [middle[0], middle[1], sky.origin.z as f64 - 1.0], "90 0 0", &[
+            ("enabled", "1".into()),
+            ("directlight", "1".into()),
+            ("bouncelight", "1".into()),
+            ("bouncescale", "1.0".into()),
+            ("colormode", "0".into()),
+            ("color", "255 255 255".into()),
+            ("brightness_units", "2".into()),
+            ("brightness_nits", CEILING_NITS.into()),
+            ("range", "2048.0".into()),
+            ("skirt", "0.1".into()),
+            ("shape", "0".into()),
+            ("size_params", format!("{} {} 0.15", sky.size.h, sky.size.w)),
+            ("castshadows", "1".into()),
+            ("baked_light_indexing", "0".into()),
         ], None)?;
-        // Rooms are stacked, so sunlight would only reach the top ones. Each room gets its own light under the sky.
-        for sky in self.blocks.iter().filter(|b| matches!(b.block_type, BlockType::Sky)) {
-            let middle = center(sky.origin, sky.size);
-            dmx.entity("light_rect", [middle[0], middle[1], sky.origin.z as f64 - 1.0], "90 0 0", &[
-                ("enabled", "1".into()),
-                ("directlight", "1".into()),
-                ("bouncelight", "1".into()),
-                ("bouncescale", "1.0".into()),
-                ("colormode", "0".into()),
-                ("color", "255 255 255".into()),
-                ("brightness_units", "2".into()),
-                ("brightness_nits", CEILING_NITS.into()),
-                ("range", "2048.0".into()),
-                ("skirt", "0.1".into()),
-                ("shape", "0".into()),
-                ("size_params", format!("{} {} 0.15", sky.size.h, sky.size.w)),
-                ("castshadows", "1".into()),
-                ("baked_light_indexing", "0".into()),
-            ], None)?;
-        }
-        for room in self.rooms().values() {
-            let size = Dimension { w: room.max.x - room.min.x, h: room.max.y - room.min.y, d: room.max.z - room.min.z };
-            let half = [size.w as f64 / 2.0, size.h as f64 / 2.0, size.d as f64 / 2.0];
-            dmx.entity("env_light_probe_volume", center(room.min, size), "0 0 0", &[
-                ("StartDisabled", "0".into()),
-                ("moveable", "0".into()),
-                ("box_mins", vector(half.map(|n| -n))),
-                ("box_maxs", vector(half)),
-                ("voxel_size", "48.0".into()),
-                ("flood_fill", "1".into()),
-                ("voxelize", "1".into()),
-                ("storage", "-1".into()),
-                ("indoor_outdoor_level", "0".into()),
-            ], None)?;
-        }
-        Ok(())
     }
+    for room in rooms(map_il).values() {
+        let size = Dimension { w: room.max.x - room.min.x, h: room.max.y - room.min.y, d: room.max.z - room.min.z };
+        let half = [size.w as f64 / 2.0, size.h as f64 / 2.0, size.d as f64 / 2.0];
+        dmx.entity("env_light_probe_volume", center(room.min, size), "0 0 0", &[
+            ("StartDisabled", "0".into()),
+            ("moveable", "0".into()),
+            ("box_mins", vector(half.map(|n| -n))),
+            ("box_maxs", vector(half)),
+            ("voxel_size", "48.0".into()),
+            ("flood_fill", "1".into()),
+            ("voxelize", "1".into()),
+            ("storage", "-1".into()),
+            ("indoor_outdoor_level", "0".into()),
+        ], None)?;
+    }
+    Ok(())
 }

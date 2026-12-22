@@ -1564,18 +1564,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kz-generators"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "kz-map-il",
+]
+
+[[package]]
+name = "kz-map-il"
+version = "0.1.0"
+
+[[package]]
 name = "kz-randomizer"
 version = "0.1.0"
 dependencies = [
  "kz-randomizer-core",
+ "winresource",
 ]
 
 [[package]]
 name = "kz-randomizer-core"
 version = "0.1.0"
 dependencies = [
- "base64",
- "dotenvy",
+ "kz-generators",
+ "kz-map-il",
+ "kz-targets",
+ "tempfile",
 ]
 
 [[package]]
@@ -1584,6 +1599,16 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "kz-randomizer-core",
+ "winresource",
+]
+
+[[package]]
+name = "kz-targets"
+version = "0.1.0"
+dependencies = [
+ "dotenvy",
+ "kz-map-il",
+ "tempfile",
 ]
 
 [[package]]
@@ -3733,6 +3758,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "winresource"
+version = "0.1.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2bc6d36480b829272a5bdabf08e6dca8004761c1da7e35efef800540c66221b"
+dependencies = [
+ "version_check",
 ]
 
 [[package]]

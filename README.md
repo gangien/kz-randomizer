@@ -8,31 +8,32 @@ The map will have 16 CT spawn points along with the usual start/stop timer.
 
         
 Public Beta:
-- [ ] Timers
-  - [ ] CS 1.6
-  - [ ] CS 2
+- [X] Timers
+  - [X] CS 1.6
 - [ ] CS2 KZ
-- [ ] Use Temporary Directory with cleanup
+- [X] Version is included in bin somehow
+- [X] Use Temporary Directory with cleanup
 - [ ] Map Generation
-  - [X] Some sort of strafing required
+  - [ ] Some sort of strafing required
   - [ ] Maze
   - [ ] Column
-  - [ ] Levels with a tp trigger, so players can't skip
-  - [ ] Generators select game type they can create, default all?
+  - [X] Levels with a tp trigger, so players can't skip
+  - [X] Generators select game type they can create, default all?
 - [ ] Practice Rooms
   - [X] Long Jumps
   - [X] Strafing
   - [ ] Ladder
 - [X] Info In Start Room
-- [ ] Game Type is Enum
+- [X] Game Type is Enum
 - [ ] Code Cleanup
   - [X] get rid of pub(crate)?
-  - [ ] separate out map il and compilers, the map generators into different crates?
-- [ ] UI should be full featured
-  - [ ] include example prompt
-- [ ] Clear Steps
-  - [ ] Generate Map IL
-  - [ ] Build Target
+  - [X] separate out map il and compilers, the map generators into different crates?
+  - [ ] Code Inspection?
+- [X] UI should be full featured
+  - [X] include example prompt
+- [X] Well defined steps in the process
+  - [X] Generate Map IL
+  - [X] Build Target
 
 V2:
 - [ ] Difficulty setting
@@ -41,7 +42,7 @@ V2:
   - [ ] Timer
   - [ ] Jump Rules
 - [ ] CS2 Vanilla
-- [ ] Jump Generators have specific Game types allowed
+  - [ ] Timer
 
 
 TODO:

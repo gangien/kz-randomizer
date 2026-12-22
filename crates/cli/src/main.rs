@@ -2,10 +2,15 @@ use std::env;
 use std::path::Path;
 use std::process::ExitCode;
 
-use kz_randomizer_core::pipeline::{build_map, BuildRequest};
-use kz_randomizer_core::settings::InputSettings;
+use kz_randomizer_core::pipeline::{build_map, load_command, BuildRequest};
+use kz_randomizer_core::settings::{InputSettings, VERSION};
 
 fn main() -> ExitCode {
+    if env::args().skip(1).any(|arg| arg == "--version" || arg == "-V") {
+        println!("KZ Randomizer {VERSION}");
+        return ExitCode::SUCCESS;
+    }
+
     let request = match parse_args(env::args().skip(1)) {
         Ok(request) => request,
         Err(e) => {
@@ -16,7 +21,11 @@ fn main() -> ExitCode {
 
     println!("settings = {:?}", request.settings);
     match build_map(&request, |progress| println!("{progress}")) {
-        Ok(()) => ExitCode::SUCCESS,
+        Ok(installed) => {
+            println!("Done: the map is at {}", installed.display());
+            println!("To play it, type this in the game's console: {}", load_command(&installed));
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE

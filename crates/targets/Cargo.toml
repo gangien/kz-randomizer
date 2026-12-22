@@ -1,0 +1,9 @@
+[package]
+name = "kz-targets"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dotenvy = "0.15.7"
+kz-map-il = { path = "../map_il" }
+tempfile = "3.27.0"
