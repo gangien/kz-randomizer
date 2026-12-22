@@ -59,7 +59,7 @@ pub fn build_map(request: &BuildRequest, mut on_progress: impl FnMut(Progress)) 
     }
 }
 
-fn is_valid_map_name(name: &str) -> bool {
+pub fn is_valid_map_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 

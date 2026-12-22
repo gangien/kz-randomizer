@@ -28,6 +28,10 @@ pub enum GameType {
     CS16 = 0, CS2KZ = 1, CS2Vanilla = 2,
 }
 
+impl GameType {
+    pub const ALL: [GameType; 3] = [GameType::CS16, GameType::CS2KZ, GameType::CS2Vanilla];
+}
+
 impl TryFrom<u8> for GameType {
     type Error = u8;
 
@@ -96,6 +100,14 @@ impl InputSettings {
 
     pub fn has_flag(&self, flag: InputFlags) -> bool {
         self.flags & (1 << flag as u32) != 0
+    }
+
+    pub fn set_flag(&mut self, flag: InputFlags, on: bool) {
+        if on {
+            self.flags |= 1 << flag as u32;
+        } else {
+            self.flags &= !(1 << flag as u32);
+        }
     }
 
 

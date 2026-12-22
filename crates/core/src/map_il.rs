@@ -56,4 +56,7 @@ pub struct MapIL {
     pub teleport_trigger: Vec<TeleportTrigger>,
     pub teleport_destination: Vec<TeleportDestination>,
     pub env_light: Point,
+    pub timer_clock: Option<Point>,
+    pub timer_start: Option<Point>,
+    pub timer_end: Option<Point>,
 }

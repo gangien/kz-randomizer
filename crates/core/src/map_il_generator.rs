@@ -4,7 +4,7 @@ use crate::geometry::{Dimension, Point, WALL_THICKNESS, TEXT_BLOCK_SIDE};
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension, SegmentIndex, SegmentPoint, SEGMENT_UNIT};
 use crate::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 use crate::rng::{Rng, SplitMix64};
-use crate::settings::{InputFlags, InputSettings};
+use crate::settings::{GameType, InputFlags, InputSettings};
 use crate::jump_generators::wander_generator::WanderGenerator;
 use crate::jump_generators::jump_generator::{JumpContext, JumpGenerator, JumpRules, MapRules};
 
@@ -45,6 +45,9 @@ impl MapGenerator {
             teleport_trigger: vec![],
             teleport_destination: vec![],
             env_light: Point{x: 0,y: 0,z: 0},
+            timer_clock: None,
+            timer_start: None,
+            timer_end: None,
             text_blocks: vec![],
         };
 
@@ -96,8 +99,21 @@ impl MapGenerator {
         }
 
         self.generate_starting_text(ctx, segment);
+        if self.settings.has_flag(InputFlags::Timer) {
+            ctx.map_il.timer_clock = Some(IntraSegmentPoint{x: 224, y: 2 * SEGMENT_UNIT - WALL_THICKNESS * 2, z: 56}.convert(segment));
+            ctx.map_il.timer_start = Some(IntraSegmentPoint{x: 168, y: 440, z: 56}.convert(segment));
+            // CS2 maps don't have the button yet
+            if self.settings.game_type == GameType::CS16 {
+                ctx.map_il.jump_blocks.push(Block {
+                    block_type: BlockType::Wall,
+                    origin: IntraSegmentPoint{x: 152, y: 440, z: 0}.convert(segment),
+                    size: Dimension{w: 32, h: 16, d: 96},
+                    group_id: segment_index.to_string(),
+                });
+            }
+        }
         ctx.map_il.teleport_destination.push(TeleportDestination{ name: Self::start_name(segment_index), origin: segment.player_start});
-        self.add_teleporter(ctx, segment, IntraSegmentPoint{x: 224, y: 700, z: 0}, self.next_start_name(segment_index), "Start".to_string());
+        self.add_teleporter(ctx, segment, IntraSegmentPoint{x: 224, y: 480, z: 0}, self.next_start_name(segment_index), "Start".to_string());
         ctx.segments.push(segment);
         if(self.settings.has_flag(InputFlags::LJRoom)) {
             let lj_segment = self.generate_lj_segment(ctx);
@@ -317,6 +333,9 @@ impl MapGenerator {
         ctx.segment_index = SegmentIndex::End as usize;
         let segment = self.generate_segment(ctx.map_il, starting_point, dim, ctx.segment_index);
 
+        if self.settings.has_flag(InputFlags::Timer) {
+            ctx.map_il.timer_end = Some(IntraSegmentPoint{x: 224, y: SEGMENT_UNIT - WALL_THICKNESS * 2, z: 56}.convert(segment));
+        }
         ctx.map_il.teleport_destination.push(TeleportDestination{ name: END_START.to_string(), origin: segment.player_start});
         self.add_teleporter(ctx, segment, IntraSegmentPoint{x: 256, y: 256, z: 0}, Self::start_name(SegmentIndex::Start as usize), "Start".to_string());
         segment

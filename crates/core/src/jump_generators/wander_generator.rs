@@ -385,6 +385,9 @@ mod tests {
             teleport_trigger: vec![],
             teleport_destination: vec![],
             env_light: Point { x: 0, y: 0, z: 0 },
+            timer_clock: None,
+            timer_start: None,
+            timer_end: None,
             text_blocks: vec![],
         };
         let start = SegmentPoint { x: -1, y: -1, z: -1 };

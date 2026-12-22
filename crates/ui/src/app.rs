@@ -3,12 +3,11 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
-use kz_randomizer_core::pipeline::{build_map, BuildError, BuildRequest};
+use kz_randomizer_core::pipeline::{build_map, is_valid_map_name, BuildError, BuildRequest};
 use kz_randomizer_core::progress::Progress;
-use kz_randomizer_core::settings::InputSettings;
+use kz_randomizer_core::settings::{GameType, InputFlags, InputSettings};
 
-// TODO: replace the raw settings string with controls for map type, difficulty, segments and flags.
-const DEFAULT_SETTINGS: &str = "R0EEAAAAAQAAAAAA";
+const DEFAULT_SETTINGS: &str = "R0EEAAAAAwAAAAAA";
 
 enum Message {
     Progress(Progress),
@@ -23,7 +22,8 @@ enum Status {
 }
 
 pub struct LauncherApp {
-    settings: String,
+    settings: InputSettings,
+    settings_text: String,
     seed: String,
     map_name: String,
     status: Status,
@@ -32,7 +32,8 @@ pub struct LauncherApp {
 impl Default for LauncherApp {
     fn default() -> Self {
         LauncherApp {
-            settings: DEFAULT_SETTINGS.to_string(),
+            settings: InputSettings::from_base64(DEFAULT_SETTINGS).unwrap(),
+            settings_text: DEFAULT_SETTINGS.to_string(),
             seed: time_seed().to_string(),
             map_name: "out".to_string(),
             status: Status::Idle,
@@ -41,14 +42,7 @@ impl Default for LauncherApp {
 }
 
 impl LauncherApp {
-    fn start_build(&mut self) {
-        let request = match self.read_inputs() {
-            Ok(request) => request,
-            Err(e) => {
-                self.status = Status::Failed(e);
-                return;
-            }
-        };
+    fn start_build(&mut self, request: BuildRequest) {
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             let result = build_map(&request, |progress| {
@@ -60,11 +54,55 @@ impl LauncherApp {
     }
 
     fn read_inputs(&self) -> Result<BuildRequest, String> {
-        let settings = InputSettings::from_base64(&self.settings).map_err(|e| format!("settings: {e}"))?;
-        let settings_b64 = self.settings.clone();
+        let settings_b64 = self.settings_text.trim().to_string();
+        let settings = InputSettings::from_base64(&settings_b64).map_err(|e| format!("settings: {e}"))?;
         let seed = self.seed.trim().parse()
             .map_err(|_| format!("seed must be a whole number, got {:?}", self.seed))?;
-        Ok(BuildRequest { settings, seed, map_name: self.map_name.trim().to_string(), settings_b64 })
+        let map_name = self.map_name.trim().to_string();
+        if !is_valid_map_name(&map_name) {
+            return Err(BuildError::MapName(map_name).to_string());
+        }
+        Ok(BuildRequest { settings, seed, map_name, settings_b64 })
+    }
+
+    fn settings_controls(&mut self, ui: &mut egui::Ui) {
+        let before = self.settings;
+
+        ui.label("Game");
+        ui.horizontal(|ui| {
+            for game_type in GameType::ALL {
+                ui.radio_value(&mut self.settings.game_type, game_type, game_name(game_type));
+            }
+        });
+        ui.end_row();
+
+        ui.label("Segments");
+        ui.add(egui::Slider::new(&mut self.settings.segments, 1..=u8::MAX));
+        ui.end_row();
+
+        ui.label("Flags");
+        ui.vertical(|ui| {
+            for flag in InputFlags::ALL {
+                let mut on = self.settings.has_flag(flag);
+                if ui.checkbox(&mut on, flag_name(flag)).changed() {
+                    self.settings.set_flag(flag, on);
+                }
+            }
+        });
+        ui.end_row();
+
+        if self.settings != before {
+            self.settings_text = self.settings.to_base64();
+        }
+
+        ui.label("Settings string");
+        let text = egui::TextEdit::singleline(&mut self.settings_text).desired_width(f32::INFINITY);
+        if ui.add(text).changed() {
+            if let Ok(settings) = InputSettings::from_base64(&self.settings_text) {
+                self.settings = settings;
+            }
+        }
+        ui.end_row();
     }
 
     fn check_build(&mut self) {
@@ -94,9 +132,7 @@ impl eframe::App for LauncherApp {
 
             ui.add_enabled_ui(!building, |ui| {
                 egui::Grid::new("inputs").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                    ui.label("Settings");
-                    ui.add(egui::TextEdit::singleline(&mut self.settings).desired_width(f32::INFINITY));
-                    ui.end_row();
+                    self.settings_controls(ui);
 
                     ui.label("Seed");
                     ui.horizontal(|ui| {
@@ -113,8 +149,27 @@ impl eframe::App for LauncherApp {
                 });
 
                 ui.add_space(8.0);
-                if ui.button("Build map").clicked() {
-                    self.start_build();
+                match self.read_inputs() {
+                    Ok(request) => {
+                        let command = command_line(&request);
+                        ui.horizontal(|ui| {
+                            ui.label("Command");
+                            if ui.button("Copy").clicked() {
+                                ui.ctx().copy_text(command.clone());
+                            }
+                        });
+                        ui.add(egui::Label::new(egui::RichText::new(&command).monospace()).wrap());
+
+                        ui.add_space(8.0);
+                        if ui.button("Build map").clicked() {
+                            self.start_build(request);
+                        }
+                    }
+                    Err(e) => {
+                        ui.colored_label(ui.visuals().error_fg_color, e);
+                        ui.add_space(8.0);
+                        ui.add_enabled(false, egui::Button::new("Build map"));
+                    }
                 }
             });
 
@@ -143,6 +198,31 @@ impl eframe::App for LauncherApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(200));
         }
     }
+}
+
+fn game_name(game_type: GameType) -> &'static str {
+    match game_type {
+        GameType::CS16 => "CS 1.6",
+        GameType::CS2KZ => "CS2 KZ",
+        GameType::CS2Vanilla => "CS2 Vanilla",
+    }
+}
+
+fn flag_name(flag: InputFlags) -> &'static str {
+    match flag {
+        InputFlags::LJRoom => "Long jump room",
+        InputFlags::Timer => "Timer",
+        InputFlags::EmbedTextures => "Embed textures",
+        InputFlags::MatchBuild => "Match build version",
+        InputFlags::StrafeRoom => "Strafe room",
+    }
+}
+
+fn command_line(request: &BuildRequest) -> String {
+    format!(
+        "cargo run -p kz-randomizer -- --settings {} --seed {} --output {}",
+        request.settings_b64, request.seed, request.map_name,
+    )
 }
 
 fn time_seed() -> u64 {

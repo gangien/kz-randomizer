@@ -4,7 +4,7 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("KZ Randomizer")
-            .with_inner_size([480.0, 260.0]),
+            .with_inner_size([560.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native(

@@ -8,6 +8,74 @@ use crate::geometry::{Dimension, Point};
 use crate::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 
 
+const TIMER: &str = include_str!("../../assets/kz_timer.map");
+// The middle of the bottom edge against the wall, in the timer file
+const CLOCK_ANCHOR: Point = Point { x: 384, y: -126, z: -120 };
+const START_BUTTON_ANCHOR: Point = Point { x: 248, y: -146, z: -120 };
+const END_BUTTON_ANCHOR: Point = Point { x: 520, y: -146, z: -120 };
+
+fn write_timer(w: &mut impl Write, clock: Point, start: Point, end: Point) -> io::Result<()> {
+    let mut entity: Vec<&str> = vec![];
+    let mut depth = 0;
+    for line in TIMER.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        entity.push(line);
+        match line {
+            "{" => depth += 1,
+            "}" => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            let offset = if entity.contains(&r#""target" "counter_start""#) {
+                start - START_BUTTON_ANCHOR
+            } else if entity.contains(&r#""target" "counter_off""#) {
+                end - END_BUTTON_ANCHOR
+            } else {
+                clock - CLOCK_ANCHOR
+            };
+            write_timer_entity(w, &entity, offset)?;
+            entity.clear();
+        }
+    }
+    Ok(())
+}
+
+fn write_timer_entity(w: &mut impl Write, entity: &[&str], offset: Point) -> io::Result<()> {
+    let is_world = entity.contains(&r#""classname" "worldspawn""#);
+    writeln!(w, "{{")?;
+    if is_world {
+        writeln!(w, r#""classname" "func_wall""#)?;
+    }
+    for line in &entity[1..] {
+        if line.starts_with('(') {
+            writeln!(w, "{}", move_face(line, offset))?;
+        } else if let Some(origin) = line.strip_prefix(r#""origin" ""#) {
+            let p: Vec<i32> = origin.trim_end_matches('"').split(' ').map(|n| n.parse().unwrap()).collect();
+            writeln!(w, r#""origin" "{} {} {}""#, p[0] + offset.x, p[1] + offset.y, p[2] + offset.z)?;
+        } else if !(is_world && line.starts_with('"')) {
+            writeln!(w, "{line}")?;
+        }
+    }
+    Ok(())
+}
+
+// ( x y z ) ( x y z ) ( x y z ) TEXTURE [ ux uy uz shift ] [ vx vy vz shift ] rotation scale_x scale_y
+fn move_face(line: &str, offset: Point) -> String {
+    let mut words: Vec<String> = line.split_whitespace().map(String::from).collect();
+    let offset = [offset.x as f64, offset.y as f64, offset.z as f64];
+    let number = |words: &Vec<String>, i: usize| words[i].parse::<f64>().unwrap();
+
+    for point in [1, 6, 11] {
+        for axis in 0..3 {
+            words[point + axis] = (number(&words, point + axis) + offset[axis]).to_string();
+        }
+    }
+    // Move the texture with the brush
+    for (direction, scale) in [(17, 29), (23, 30)] {
+        let moved: f64 = (0..3).map(|axis| number(&words, direction + axis) * offset[axis]).sum();
+        words[direction + 3] = (number(&words, direction + 3) - moved / number(&words, scale)).to_string();
+    }
+    words.join(" ")
+}
 
 struct Face {
     points: Vec<Point>,
@@ -215,6 +283,10 @@ impl MapIL {
 
         for teleport_destination in &self.teleport_destination {
             teleport_destination.write(w)?;
+        }
+
+        if let (Some(clock), Some(start), Some(end)) = (self.timer_clock, self.timer_start, self.timer_end) {
+            write_timer(w, clock, start, end)?;
         }
 
         writeln!(w, "{{")?;
