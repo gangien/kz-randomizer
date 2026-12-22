@@ -377,7 +377,7 @@ mod tests {
     const SEEDS: u64 = 300;
 
     fn segment() -> Segment {
-        let settings = InputSettings::new(MapType::Simple, 0, 1, 4, InputFlags::EmbedTextures.into()).unwrap();
+        let settings = InputSettings::new(MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let mut map_il = MapIL {
             blocks: vec![],
             jump_blocks: vec![],
@@ -388,7 +388,7 @@ mod tests {
             text_blocks: vec![],
         };
         let start = SegmentPoint { x: -1, y: -1, z: -1 };
-        MapGenerator::new(settings, 0).generate_segment(&mut map_il, start, SegmentDimension { w: 1, h: 4, d: 1 }, 0)
+        MapGenerator::new(settings, 0, String::from("123")).generate_segment(&mut map_il, start, SegmentDimension { w: 1, h: 4, d: 1 }, 0)
     }
 
     fn paths(course: &Course) -> Vec<Vec<Platform>> {

@@ -91,12 +91,12 @@ impl TextBlock {
     fn write(&self, w: &mut impl Write) -> io::Result<()> {
         writeln!(w, "{{")?;
         // TODO find a way to null out other sides?
-        Face::new(self.origin, self.size, Direction::Up, self.get_texture(Direction::Up == self.direction), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, Direction::Down, self.get_texture(Direction::Down == self.direction), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, Direction::East, self.get_texture(Direction::East == self.direction), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, Direction::West, self.get_texture(Direction::West == self.direction), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, Direction::North, self.get_texture(Direction::North == self.direction), 1, 1).write(w)?;
-        Face::new(self.origin, self.size, Direction::South, self.get_texture(Direction::South == self.direction), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::Up, self.get_texture(self.directions.contains(&Direction::Up)), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::Down, self.get_texture(self.directions.contains(&Direction::Down)), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::East, self.get_texture(self.directions.contains(&Direction::East)), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::West, self.get_texture(self.directions.contains(&Direction::West)), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::North, self.get_texture(self.directions.contains(&Direction::North)), 1, 1).write(w)?;
+        Face::new(self.origin, self.size, Direction::South, self.get_texture(self.directions.contains(&Direction::South)), 1, 1).write(w)?;
         writeln!(w, "}}")?;
         Ok(())
     }

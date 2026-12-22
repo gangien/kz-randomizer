@@ -11,11 +11,13 @@ Public Beta:
 - [ ] Timers
   - [ ] CS 1.6
   - [ ] CS 2
-  - [ ] CSS?
 - [ ] CS2 KZ
-- [ ] CS2 Vanilla
-- [ ] CSS?
-- [ ] Some sort of strafing required
+- [ ] Map Generation
+  - [ ] Some sort of strafing required
+  - [ ] Maze
+  - [ ] Column
+  - [ ] Levels with a tp trigger, so players can't skip
+  - [ ] Generators select game type they can create, default all?
 - [ ] Practice Rooms
   - [ ] Long Jumps
   - [ ] Strafing
@@ -26,9 +28,19 @@ Public Beta:
   - [ ] get rid of pub(crate)?
   - [ ] separate out map il and compilers, the map generators into different crates?
 - [ ] Jump Generators have specific Game types allowed
+- [ ] UI should be full featured
+  - [ ] include example prompt
 - [ ] Clear Steps
   - [ ] Generate Map IL
   - [ ] Build Target
+
+V2:
+- [ ] Difficulty setting
+- [ ] CSS
+  - [ ] Compiler Step
+  - [ ] Timer
+  - [ ] Jump Rules
+- [ ] CS2 Vanilla
 
 
 TODO:

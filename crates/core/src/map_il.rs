@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use crate::geometry::{Dimension, Point};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Direction {
     Up, Down, North, East, South, West
@@ -13,22 +14,22 @@ pub enum BlockType {
 }
 
 pub struct Block {
-    pub(crate) block_type: BlockType,
-    pub(crate) origin: Point,
-    pub(crate) size: Dimension,
+    pub block_type: BlockType,
+    pub origin: Point,
+    pub size: Dimension,
     pub group_id: String,
 }
 
 pub struct TextBlock {
     pub origin: Point,
     pub size: Dimension,
-    pub direction: Direction,
+    pub directions: HashSet<Direction>,
     pub character: char,
     pub group_id: String,
 }
 
 pub struct SpawnPoint {
-    pub(crate) origin: Point,
+    pub origin: Point,
 }
 
 impl From<Point> for SpawnPoint {
@@ -38,21 +39,21 @@ impl From<Point> for SpawnPoint {
 }
 
 pub struct TeleportTrigger {
-    pub(crate) block: Block,
-    pub(crate) destination: String,
+    pub block: Block,
+    pub destination: String,
 }
 
 pub struct TeleportDestination {
-    pub(crate) name: String,
-    pub(crate) origin: Point,
+    pub name: String,
+    pub origin: Point,
 }
 
 pub struct MapIL {
-    pub(crate) blocks: Vec<Block>,
-    pub(crate) jump_blocks: Vec<Block>,
-    pub(crate) text_blocks: Vec<TextBlock>,
-    pub(crate) spawns: Vec<SpawnPoint>,
-    pub(crate) teleport_trigger: Vec<TeleportTrigger>,
-    pub(crate) teleport_destination: Vec<TeleportDestination>,
-    pub(crate) env_light: Point,
+    pub blocks: Vec<Block>,
+    pub jump_blocks: Vec<Block>,
+    pub text_blocks: Vec<TextBlock>,
+    pub spawns: Vec<SpawnPoint>,
+    pub teleport_trigger: Vec<TeleportTrigger>,
+    pub teleport_destination: Vec<TeleportDestination>,
+    pub env_light: Point,
 }

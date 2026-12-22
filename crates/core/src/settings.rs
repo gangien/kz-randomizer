@@ -26,7 +26,14 @@ impl TryFrom<u8> for MapType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum InputFlags {
-    LJRoom = 0, Timer = 1, EmbedTextures = 2, MatchBuild = 3, MatchRevision = 4,
+    LJRoom = 0, Timer = 1, EmbedTextures = 2, MatchBuild = 3, StrafeRoom = 4,
+}
+
+impl InputFlags {
+    pub const ALL: [InputFlags; 5] = [
+        InputFlags::LJRoom, InputFlags::Timer, InputFlags::EmbedTextures,
+        InputFlags::MatchBuild, InputFlags::StrafeRoom,
+    ];
 }
 impl From<InputFlags> for u32 {
     fn from(f: InputFlags) -> u32 {
@@ -35,45 +42,39 @@ impl From<InputFlags> for u32 {
 }
 
 
-pub const VER_MAJOR: u32 = 0;
-pub const VER_MINOR: u32 = 0;
-pub const VER_REVISION: u32 = 0;
-pub const VER_BUILD: u32 = 0;
-pub const MAGIC: &[u8; 8] = b"KZGARAND";
+pub const VER_MAJOR: u8 = 0;
+pub const VER_MINOR: u8 = 0;
+pub const VER_REVISION: u8 = 0;
+pub const VER_BUILD: u8 = 0;
+pub const MAGIC: &[u8; 2] = b"GA";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputSettings {
-    pub major: u32,
-    pub minor: u32,
-    pub revision: u32,
-    pub build: u32,
-    pub magic: [char; 8],
-    pub map_type: MapType,
-    pub difficulty: u8,
-    pub(crate) segments: u8,
-    pub segment_length: u8,
+    pub magic: [char; 2],
     pub flags: u32,
+    pub segments: u8,
+    pub major: u8,
+    pub minor: u8,
+    pub revision: u8,
+    pub build: u8,
 }
 
 impl InputSettings {
 
-    pub fn new(map_type: MapType, difficulty: u8, segments: u8, segment_length: u8, flags: u32) -> Result<Self, String> {
+    pub fn new(map_type: MapType, difficulty: u8, segments: u8, flags: u32) -> Result<Self, String> {
         Self {
+            magic: MAGIC.map(char::from),
+            flags,
+            segments,
             major: VER_MAJOR,
             minor: VER_MINOR,
             revision: VER_REVISION,
             build: VER_BUILD,
-            magic: MAGIC.map(char::from),
-            map_type,
-            difficulty,
-            segments,
-            segment_length,
-            flags,
         }.validate()
     }
 
-    pub fn has_flag(&self, flag: impl Into<u32>) -> bool {
-        self.flags & flag.into() != 0
+    pub fn has_flag(&self, flag: InputFlags) -> bool {
+        self.flags & (1 << flag as u32) != 0
     }
 
 
@@ -85,50 +86,37 @@ impl InputSettings {
     }
 
     pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
-        if b.len() < 32 {
-            return Err(format!("settings string is too short: {} bytes, expected 32", b.len()));
+        if b.len() < 11 {
+            return Err(format!("settings string is too short: {} bytes, expected 11", b.len()));
         }
 
         let read_u32 = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
         let read_u8 = |at: usize| b[at];
 
-        if &b[16..24] != MAGIC {
+        if &b[0..2] != MAGIC {
             return Err("settings string has the wrong magic".to_string());
         }
 
-        let map_type = MapType::try_from(b[24]).map_err(|v| format!("unknown map type {v}"))?;
         let ret = Self {
-            major: read_u32(0),
-            minor: read_u32(4),
-            revision: read_u32(8),
-            build: read_u32(12),
-            magic: std::array::from_fn(|i| b[16 + i] as char),
-            map_type,
-            difficulty: read_u8(25),
-            segments: read_u8(26),
-            segment_length: read_u8(27),
-            flags: read_u32(28),
+            magic: std::array::from_fn(|i| b[i] as char),
+            flags: read_u32(2),
+            segments: read_u8(6),
+            major: read_u8(7),
+            minor: read_u8(8),
+            revision: read_u8(9),
+            build: read_u8(10),
         };
         ret.validate()
     }
 
     fn validate(self) -> Result<Self, String> {
         let ret = self;
-        if(ret.has_flag(InputFlags::MatchBuild) || ret.has_flag(InputFlags::MatchRevision)) {
-            if(ret.has_flag(InputFlags::MatchBuild)) {
-                if(ret.major != VER_MAJOR || ret.minor != VER_MINOR || ret.revision != VER_REVISION || ret.build != VER_BUILD) {
-                    return Err(format!("miss matching version.  required: {VER_MAJOR}.{VER_MINOR}.{VER_REVISION}.{VER_BUILD}, found: {}.{}.{}.{}", ret.major, ret.minor, ret.revision, ret.build));
-                }
-            } else if(ret.major != VER_MAJOR || ret.minor != VER_MINOR || ret.revision != VER_REVISION) {
-                return Err(format!("miss matching version.  required: {VER_MAJOR}.{VER_MINOR}.{VER_REVISION}, found: {}.{}.{}", ret.major, ret.minor, ret.revision));
+        if(ret.has_flag(InputFlags::MatchBuild)) {
+            if(ret.major != VER_MAJOR || ret.minor != VER_MINOR || ret.revision != VER_REVISION || ret.build != VER_BUILD) {
+                return Err(format!("miss matching version.  required: {VER_MAJOR}.{VER_MINOR}.{VER_REVISION}.{VER_BUILD}, found: {}.{}.{}.{}", ret.major, ret.minor, ret.revision, ret.build));
             }
         }
-        if(ret.has_flag(InputFlags::LJRoom)) {
-            return Err(String::from("flag LJ Room not supported"));
-        }
-        if(ret.has_flag(InputFlags::Timer)) {
-            return Err(String::from("flag Timer not supported"));
-        }
+
         if(!ret.has_flag(InputFlags::EmbedTextures)) {
             return Err(String::from("flag EmbedTextures must be on"));
         }
@@ -138,17 +126,13 @@ impl InputSettings {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut b = Vec::new();
 
+        b.extend(self.magic.iter().map(|&c| c as u8));
+        b.extend_from_slice(&self.flags.to_le_bytes());
+        b.extend_from_slice(&self.segments.to_le_bytes());
         b.extend_from_slice(&self.major.to_le_bytes());
         b.extend_from_slice(&self.minor.to_le_bytes());
         b.extend_from_slice(&self.revision.to_le_bytes());
         b.extend_from_slice(&self.build.to_le_bytes());
-        b.extend(self.magic.iter().map(|&c| c as u8));
-        b.push(self.map_type as u8);
-        b.push(self.difficulty);
-        b.extend_from_slice(&self.segments.to_le_bytes());
-        b.extend_from_slice(&self.segment_length.to_le_bytes());
-        b.extend_from_slice(&self.flags.to_le_bytes());
-
         b
     }
 
@@ -163,16 +147,16 @@ mod tests {
 
     #[test]
     fn new_settings_survive_base64() {
-        let settings = InputSettings::new(MapType::Simple, 0, 1, 4, InputFlags::EmbedTextures.into()).unwrap();
-        assert_eq!(settings.to_base64(), "AAAAAAAAAAAAAAAAAAAAAEtaR0FSQU5EAAABBAIAAAA");
+        let settings = InputSettings::new(MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
+        assert_eq!(settings.to_base64(), "R0EEAAAAAQAAAAA");
 
-        let settings = InputSettings::new(MapType::Mixed, 7, 5, 9, InputFlags::EmbedTextures.into()).unwrap();
+        let settings = InputSettings::new(MapType::Mixed, 7, 5, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let copy = InputSettings::from_base64(&settings.to_base64()).unwrap();
         assert_eq!(format!("{settings:?}"), format!("{copy:?}"));
     }
 
     #[test]
     fn new_rejects_unsupported_flags() {
-        assert!(InputSettings::new(MapType::Simple, 0, 1, 4, 0).is_err());
+        assert!(InputSettings::new(MapType::Simple, 0, 1, 0).is_err());
     }
 }

@@ -8,7 +8,7 @@ use kz_randomizer_core::progress::Progress;
 use kz_randomizer_core::settings::InputSettings;
 
 // TODO: replace the raw settings string with controls for map type, difficulty, segments and flags.
-const DEFAULT_SETTINGS: &str = "AAAAAAAAAAAAAAAAAAAAAEtaR0FSQU5EAAABBAIAAAA";
+const DEFAULT_SETTINGS: &str = "R0EEAAAAAQAAAAA";
 
 enum Message {
     Progress(Progress),
@@ -61,9 +61,10 @@ impl LauncherApp {
 
     fn read_inputs(&self) -> Result<BuildRequest, String> {
         let settings = InputSettings::from_base64(&self.settings).map_err(|e| format!("settings: {e}"))?;
+        let settings_b64 = self.settings.clone();
         let seed = self.seed.trim().parse()
             .map_err(|_| format!("seed must be a whole number, got {:?}", self.seed))?;
-        Ok(BuildRequest { settings, seed, map_name: self.map_name.trim().to_string() })
+        Ok(BuildRequest { settings, seed, map_name: self.map_name.trim().to_string(), settings_b64 })
     }
 
     fn check_build(&mut self) {

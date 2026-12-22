@@ -60,5 +60,5 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<BuildRequest, St
     let settings = InputSettings::from_base64(&settingsStr).map_err(|e| format!("settings: {e}"))?;
     let seed = seed.trim().parse().map_err(|_| format!("seed must be a whole number, got {seed:?}"))?;
     let map_name = Path::new(&outputPattern).with_extension("").display().to_string();
-    Ok(BuildRequest { settings, seed, map_name })
+    Ok(BuildRequest { settings, seed, map_name, settings_b64: settingsStr })
 }

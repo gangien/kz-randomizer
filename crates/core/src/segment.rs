@@ -4,14 +4,39 @@ use crate::geometry::{Dimension, Point, WALL_THICKNESS};
 
 pub const SEGMENT_UNIT: i32 = 512;
 
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmentIndex {
+    Jump = 0,
+    LongJump = 256,
+    Strafe = 257,
+    End = 258,
+    Start = 259,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Segment {
-    pub(crate) origin: Point,
-    pub(crate) size: Dimension,
-    pub(crate) player_start: Point,
-    pub(crate) player_end: Point,
+    pub origin: Point,
+    pub size: Dimension,
+    pub player_start: Point,
+    pub player_end: Point,
     pub segment_point: SegmentPoint,
     pub segment_dimension: SegmentDimension,
+}
+
+impl Segment {
+    pub fn get_end_point(&self) -> Point {
+        self.get_end_intra_segment_point().convert(*self)
+    }
+
+    pub fn get_end_intra_segment_point(&self) -> IntraSegmentPoint {
+        let dim = self.segment_dimension;
+        IntraSegmentPoint {
+            x: dim.w * SEGMENT_UNIT - WALL_THICKNESS * 2,
+            y: dim.h * SEGMENT_UNIT - WALL_THICKNESS * 2,
+            z: dim.d * SEGMENT_UNIT - WALL_THICKNESS * 2,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,9 +69,9 @@ impl From<SegmentPoint> for Point {
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SegmentDimension {
-    pub(crate) w: i32,
-    pub(crate) h: i32,
-    pub(crate) d: i32,
+    pub w: i32,
+    pub h: i32,
+    pub d: i32,
 }
 
 impl From<SegmentDimension> for Dimension {
@@ -55,7 +80,7 @@ impl From<SegmentDimension> for Dimension {
     }
 }
 
-struct IntraSegmentPoint {
+pub struct IntraSegmentPoint {
     pub x: i32,
     pub y: i32,
     pub z: i32,
@@ -75,10 +100,10 @@ impl Sub for IntraSegmentPoint {        // Point + Point
     }
 }
 impl IntraSegmentPoint {
-    fn convert(self, segment: Segment) -> Point {
+    pub fn convert(self, segment: Segment) -> Point {
         Point{
             x: self.x + segment.origin.x + WALL_THICKNESS,
-            y: self.z + segment.origin.y + WALL_THICKNESS,
+            y: self.y + segment.origin.y + WALL_THICKNESS,
             z: self.z + segment.origin.z + WALL_THICKNESS,
         }
     }

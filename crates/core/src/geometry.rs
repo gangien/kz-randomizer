@@ -6,9 +6,16 @@ pub const TEXT_BLOCK_SIDE: i32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Point {
-    pub(crate) x: i32,
-    pub(crate) y: i32,
-    pub(crate) z: i32,
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+}
+
+impl Point {
+    pub fn snap_to_grid(self, grid: i32) -> Point {
+        let snap = |v: i32| (v + grid / 2).div_euclid(grid) * grid;
+        Point { x: snap(self.x), y: snap(self.y), z: snap(self.z) }
+    }
 }
 
 impl Add<Dimension> for Point {
@@ -42,7 +49,7 @@ impl Sub for Point {        // Point + Point
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dimension {
-    pub(crate) w: i32,
-    pub(crate) h: i32,
-    pub(crate) d: i32,
+    pub w: i32,
+    pub h: i32,
+    pub d: i32,
 }
