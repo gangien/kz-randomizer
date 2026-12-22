@@ -1,6 +1,7 @@
 use crate::segment::Segment;
 use crate::rng::Rng;
 use crate::map_il::MapIL;
+use crate::settings::GameType;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct JumpRules {
@@ -28,6 +29,13 @@ pub struct JumpRules {
 }
 
 impl JumpRules {
+    pub fn for_game(game_type: GameType) -> JumpRules {
+        match game_type {
+            GameType::CS16 => JumpRules::cs16(),
+            GameType::CS2KZ | GameType::CS2Vanilla => JumpRules::cs2(),
+        }
+    }
+
     pub fn cs16() -> JumpRules {
         JumpRules {
             gravity: 800.0,
@@ -102,6 +110,13 @@ pub struct MapRules {
 }
 
 impl MapRules {
+    pub fn for_game(game_type: GameType) -> MapRules {
+        match game_type {
+            GameType::CS16 => MapRules::cs16(),
+            GameType::CS2KZ | GameType::CS2Vanilla => MapRules::cs2(),
+        }
+    }
+
     pub fn cs16() -> MapRules {
         MapRules {
             min_unit: -4096,

@@ -52,8 +52,8 @@ impl MapGenerator {
         let mut ctx = JumpContext {
             rng: rng.as_mut(),
             map_il: &mut map_il,
-            jump_rules: &JumpRules::cs16(),
-            map_rules: &MapRules::cs16(),
+            jump_rules: &JumpRules::for_game(self.settings.game_type),
+            map_rules: &MapRules::for_game(self.settings.game_type),
             segments: &mut vec![],
             segment_index: SegmentIndex::Start as usize,
         };
@@ -74,20 +74,27 @@ impl MapGenerator {
         let segment_dimension = SegmentDimension{w: 1, h: 2, d: 1 };
         let segment_point: SegmentPoint = self.find_segment_start_point(ctx, segment_dimension);
         let starting_point: Point = segment_point.into();
-        ctx.map_il.spawns.append(&mut vec![
-            SpawnPoint {
-                origin: Point {
-                    x: starting_point.x + 3*WALL_THICKNESS,
-                    y: starting_point.y + 3*WALL_THICKNESS,
-                    z: starting_point.z + 2*WALL_THICKNESS - (WALL_THICKNESS / 2),
-                },
-            }, // TODO 16 spawn points, evenly spaced out
-        ]);
+
 
         ctx.map_il.env_light = Point {x: starting_point.x + 2*WALL_THICKNESS, y: starting_point.y + 2*WALL_THICKNESS, z: starting_point.z + 2*WALL_THICKNESS};
 
         let segment_index = SegmentIndex::Start as usize;
         let segment = self.generate_segment(ctx.map_il, segment_point, segment_dimension, segment_index);
+
+        for a in (0 .. 4) {
+            for b in (0 .. 4) {
+                ctx.map_il.spawns.append(&mut vec![
+                    SpawnPoint {
+                        origin: IntraSegmentPoint  {
+                            x: a * 3 * WALL_THICKNESS + WALL_THICKNESS,
+                            y: b * 3 * WALL_THICKNESS + WALL_THICKNESS,
+                            z: 0,
+                        }.convert(segment),
+                    },
+                ]);
+            }
+        }
+
         self.generate_starting_text(ctx, segment);
         ctx.map_il.teleport_destination.push(TeleportDestination{ name: Self::start_name(segment_index), origin: segment.player_start});
         self.add_teleporter(ctx, segment, IntraSegmentPoint{x: 224, y: 700, z: 0}, self.next_start_name(segment_index), "Start".to_string());
@@ -113,7 +120,7 @@ impl MapGenerator {
         let mut gap = 240;
         let mut y = 320;
 
-        let dim = SegmentDimension{w: 1, h: 12, d: 1 };
+        let dim = SegmentDimension{w: 1, h: 8, d: 1 };
         let starting_point = self.find_segment_start_point(ctx, dim);
 
         let previous_index = ctx.segment_index;
@@ -446,6 +453,7 @@ impl MapGenerator {
             self.settings_b64.clone(),
             format!("Seed: {}", self.seed),
             format!("Version: {}.{}.{}.{}", self.settings.major, self.settings.minor, self.settings.revision, self.settings.build),
+            format!("Game: {:?}", self.settings.game_type),
             "Flags:".to_string(),
         ];
         // TODO make a little nicer I suppose

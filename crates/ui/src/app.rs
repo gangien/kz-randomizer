@@ -8,7 +8,7 @@ use kz_randomizer_core::progress::Progress;
 use kz_randomizer_core::settings::InputSettings;
 
 // TODO: replace the raw settings string with controls for map type, difficulty, segments and flags.
-const DEFAULT_SETTINGS: &str = "R0EEAAAAAQAAAAA";
+const DEFAULT_SETTINGS: &str = "R0EEAAAAAQAAAAAA";
 
 enum Message {
     Progress(Progress),

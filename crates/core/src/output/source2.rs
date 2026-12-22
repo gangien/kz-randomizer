@@ -1,0 +1,534 @@
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io;
+use std::io::{BufWriter, Write};
+use std::path::Path;
+
+use crate::geometry::{Dimension, Point};
+use crate::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
+
+const FLOOR_MATERIAL: &str = "materials/dev/dev_measuregeneric01b.vmat";
+const WALL_MATERIAL: &str = "materials/dev/reflectivity_30.vmat";
+const JUMP_MATERIAL: &str = "materials/dev/dev_measuregeneric01.vmat";
+const SKYBOX_MATERIAL: &str = "materials/tools/toolsskybox.vmat";
+const TRIGGER_MATERIAL: &str = "materials/tools/toolstrigger.vmat";
+const SKY: &str = "materials/skybox/sky_de_dust2.vmat";
+
+const WHITE: &str = "255 255 255 255";
+const JUMP_TINT: &str = "255 160 60 255";
+
+const CEILING_NITS: &str = "12";
+
+const TEXTURE_UNITS: f64 = 128.0;
+
+// Every block is a box, so the way its corners, edges and faces connect never changes. An edge is stored
+// as two halves, one for the face on each side of it: half 0 and 1 are the same edge, then 2 and 3, and so on.
+const CORNERS: [[f64; 3]; 8] = [
+    [-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [0.5, 0.5, -0.5],
+    [-0.5, 0.5, -0.5], [0.5, 0.5, 0.5], [0.5, -0.5, -0.5], [-0.5, -0.5, -0.5],
+];
+const CORNER_HALF_EDGES: [usize; 8] = [0, 1, 22, 15, 8, 14, 6, 18];
+const HALF_EDGE_CORNERS: [usize; 24] = [1, 0, 5, 1, 2, 5, 1, 6, 3, 4, 6, 3, 7, 6, 3, 5, 7, 4, 0, 7, 2, 0, 4, 2];
+const NEXT_HALF_EDGES: [usize; 24] = [2, 19, 4, 7, 21, 14, 1, 11, 10, 23, 12, 15, 17, 6, 9, 3, 18, 8, 20, 13, 22, 0, 16, 5];
+const HALF_EDGE_FACES: [usize; 24] = [0, 5, 0, 3, 0, 4, 5, 3, 1, 4, 1, 3, 1, 5, 4, 3, 2, 1, 2, 5, 2, 0, 2, 4];
+const FACE_HALF_EDGES: [usize; 6] = [21, 17, 22, 15, 14, 6];
+
+struct FaceAxes {
+    normal: [f64; 3],
+    u: [f64; 3],
+    v: [f64; 3],
+    tangent_sign: i32,
+}
+
+const FACES: [FaceAxes; 6] = [
+    FaceAxes { normal: [0.0, 0.0, 1.0], u: [1.0, 0.0, 0.0], v: [0.0, -1.0, 0.0], tangent_sign: -1 },
+    FaceAxes { normal: [0.0, 0.0, -1.0], u: [1.0, 0.0, 0.0], v: [0.0, -1.0, 0.0], tangent_sign: 1 },
+    FaceAxes { normal: [-1.0, 0.0, 0.0], u: [0.0, 1.0, 0.0], v: [0.0, 0.0, -1.0], tangent_sign: 1 },
+    FaceAxes { normal: [1.0, 0.0, 0.0], u: [0.0, 1.0, 0.0], v: [0.0, 0.0, -1.0], tangent_sign: -1 },
+    FaceAxes { normal: [0.0, 1.0, 0.0], u: [1.0, 0.0, 0.0], v: [0.0, 0.0, -1.0], tangent_sign: 1 },
+    FaceAxes { normal: [0.0, -1.0, 0.0], u: [1.0, 0.0, 0.0], v: [0.0, 0.0, -1.0], tangent_sign: -1 },
+];
+
+fn vector(v: impl IntoIterator<Item = f64>) -> String {
+    v.into_iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" ")
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn center(origin: Point, size: Dimension) -> [f64; 3] {
+    [
+        origin.x as f64 + size.w as f64 / 2.0,
+        origin.y as f64 + size.h as f64 / 2.0,
+        origin.z as f64 + size.d as f64 / 2.0,
+    ]
+}
+
+// Writes Valve's text DMX format, which is what a .vmap is
+struct Dmx<W: Write> {
+    w: W,
+    last_id: u64,
+    last_node: u32,
+    needs_comma: bool,
+}
+
+impl<W: Write> Dmx<W> {
+    fn value(&mut self, name: &str, kind: &str, value: impl std::fmt::Display) -> io::Result<()> {
+        let value = value.to_string().replace('\\', "\\\\").replace('"', "\\\"");
+        writeln!(self.w, r#""{name}" "{kind}" "{value}""#)
+    }
+
+    fn list<T: std::fmt::Display>(&mut self, name: &str, kind: &str, items: impl IntoIterator<Item = T>) -> io::Result<()> {
+        let items: Vec<String> = items.into_iter().map(|item| format!("\"{item}\"")).collect();
+        writeln!(self.w, "\"{name}\" \"{kind}\"\n[\n{}\n]", items.join(",\n"))
+    }
+
+    fn open_id(&mut self) -> io::Result<()> {
+        self.last_id += 1;
+        let id = format!("00000000-0000-0000-0000-{:012x}", self.last_id);
+        writeln!(self.w, "{{")?;
+        self.value("id", "elementid", id)
+    }
+
+    fn open(&mut self, name: &str, kind: &str) -> io::Result<()> {
+        writeln!(self.w, r#""{name}" "{kind}""#)?;
+        self.open_id()
+    }
+
+    fn open_item(&mut self, kind: &str) -> io::Result<()> {
+        if self.needs_comma {
+            writeln!(self.w, ",")?;
+        }
+        writeln!(self.w, r#""{kind}""#)?;
+        self.open_id()
+    }
+
+    fn close(&mut self) -> io::Result<()> {
+        self.needs_comma = true;
+        writeln!(self.w, "}}")
+    }
+
+    fn open_items(&mut self, name: &str) -> io::Result<()> {
+        self.needs_comma = false;
+        writeln!(self.w, "\"{name}\" \"element_array\"\n[")
+    }
+
+    fn close_items(&mut self) -> io::Result<()> {
+        writeln!(self.w, "]")
+    }
+
+    fn empty_items(&mut self, name: &str) -> io::Result<()> {
+        writeln!(self.w, "\"{name}\" \"element_array\"\n[\n]")
+    }
+
+    fn node_ids(&mut self) -> io::Result<()> {
+        self.last_node += 1;
+        let node = self.last_node;
+        self.value("nodeID", "int", node)?;
+        self.value("referenceID", "uint64", format!("0x{node:x}"))
+    }
+
+    fn variables(&mut self) -> io::Result<()> {
+        self.list("variableTargetKeys", "string_array", [""; 0])?;
+        self.list("variableNames", "string_array", [""; 0])
+    }
+
+    fn transform(&mut self, origin: &str, angles: &str) -> io::Result<()> {
+        self.value("origin", "vector3", origin)?;
+        self.value("angles", "qangle", angles)?;
+        self.value("scales", "vector3", "1 1 1")?;
+        self.value("transformLocked", "bool", 0)?;
+        self.value("force_hidden", "bool", 0)?;
+        self.value("editorOnly", "bool", 0)
+    }
+
+    fn properties(&mut self, properties: &[(&str, String)]) -> io::Result<()> {
+        self.open("relayPlugData", "DmePlugList")?;
+        self.list("names", "string_array", [""; 0])?;
+        self.list("dataTypes", "int_array", [0; 0])?;
+        self.list("plugTypes", "int_array", [0; 0])?;
+        self.list("descriptions", "string_array", [""; 0])?;
+        self.close()?;
+        self.empty_items("connectionsData")?;
+        self.open("entity_properties", "EditGameClassProps")?;
+        for (name, value) in properties {
+            self.value(name, "string", value)?;
+        }
+        self.close()
+    }
+
+    fn entity(&mut self, class: &str, origin: [f64; 3], angles: &str, properties: &[(&str, String)], mesh: Option<&Block>) -> io::Result<()> {
+        self.open_item("CMapEntity")?;
+        self.node_ids()?;
+        self.open_items("children")?;
+        if let Some(block) = mesh {
+            self.mesh(block, false)?;
+        }
+        self.close_items()?;
+        self.variables()?;
+        let mut all = vec![("classname", class.to_string())];
+        all.extend_from_slice(properties);
+        self.properties(&all)?;
+        self.value("hitNormal", "vector3", "0 0 1")?;
+        self.value("isProceduralEntity", "bool", 0)?;
+        self.transform(&vector(origin), angles)?;
+        self.close()
+    }
+
+    fn stream<T: std::fmt::Display>(&mut self, name: &str, flags: i32, kind: &str, data: impl IntoIterator<Item = T>) -> io::Result<()> {
+        self.open_item("CDmePolygonMeshDataStream")?;
+        self.value("name", "string", format!("{name}:0"))?;
+        self.value("standardAttributeName", "string", name)?;
+        self.value("semanticName", "string", name)?;
+        self.value("semanticIndex", "int", 0)?;
+        self.value("vertexBufferLocation", "int", 0)?;
+        self.value("dataStateFlags", "int", flags)?;
+        self.value("subdivisionBinding", "element", "")?;
+        self.list("data", kind, data)?;
+        self.close()
+    }
+
+    fn open_streams(&mut self, name: &str, size: usize) -> io::Result<()> {
+        self.open(name, "CDmePolygonMeshDataArray")?;
+        self.value("size", "int", size)?;
+        self.open_items("streams")
+    }
+
+    fn close_streams(&mut self) -> io::Result<()> {
+        self.close_items()?;
+        self.close()
+    }
+
+    fn mesh(&mut self, block: &Block, shadows: bool) -> io::Result<()> {
+        let middle = center(block.origin, block.size);
+        let size = [block.size.w as f64, block.size.h as f64, block.size.d as f64];
+        let corner = |i: usize| [CORNERS[i][0] * size[0], CORNERS[i][1] * size[1], CORNERS[i][2] * size[2]];
+
+        self.open_item("CMapMesh")?;
+        self.node_ids()?;
+        self.empty_items("children")?;
+        self.variables()?;
+
+        self.open("meshData", "CDmePolygonMesh")?;
+        self.value("name", "string", "meshData")?;
+        self.list("vertexEdgeIndices", "int_array", CORNER_HALF_EDGES)?;
+        self.list("vertexDataIndices", "int_array", 0..8)?;
+        self.list("edgeVertexIndices", "int_array", HALF_EDGE_CORNERS)?;
+        self.list("edgeOppositeIndices", "int_array", (0..24).map(|i| i ^ 1))?;
+        self.list("edgeNextIndices", "int_array", NEXT_HALF_EDGES)?;
+        self.list("edgeFaceIndices", "int_array", HALF_EDGE_FACES)?;
+        self.list("edgeDataIndices", "int_array", (0..24).map(|i| i / 2))?;
+        self.list("edgeVertexDataIndices", "int_array", 0..24)?;
+        self.list("faceEdgeIndices", "int_array", FACE_HALF_EDGES)?;
+        self.list("faceDataIndices", "int_array", 0..6)?;
+        self.list("materials", "string_array", [block.get_material()])?;
+
+        self.open_streams("vertexData", 8)?;
+        self.stream("position", 3, "vector3_array", (0..8).map(|i| vector(corner(i))))?;
+        self.close_streams()?;
+
+        self.open_streams("faceVertexData", 24)?;
+        // Lined up with the world rather than the block, like the CS 1.6 textures
+        self.stream("texcoord", 1, "vector2_array", (0..24).map(|i| {
+            let face = &FACES[HALF_EDGE_FACES[i]];
+            let local = corner(HALF_EDGE_CORNERS[i]);
+            let world = [local[0] + middle[0], local[1] + middle[1], local[2] + middle[2]];
+            vector([dot(world, face.u) / TEXTURE_UNITS, dot(world, face.v) / TEXTURE_UNITS])
+        }))?;
+        self.stream("normal", 1, "vector3_array", HALF_EDGE_FACES.map(|f| vector(FACES[f].normal)))?;
+        self.stream("tangent", 1, "vector4_array", HALF_EDGE_FACES.map(|f| format!("{} {}", vector(FACES[f].u), FACES[f].tangent_sign)))?;
+        self.close_streams()?;
+
+        self.open_streams("edgeData", 12)?;
+        self.stream("flags", 3, "int_array", [0; 12])?;
+        self.close_streams()?;
+
+        self.open_streams("faceData", 6)?;
+        self.stream("textureScale", 0, "vector2_array", ["0.25 0.25"; 6])?;
+        self.stream("textureAxisU", 0, "vector4_array", FACES.map(|f| format!("{} 0", vector(f.u))))?;
+        self.stream("textureAxisV", 0, "vector4_array", FACES.map(|f| format!("{} 0", vector(f.v))))?;
+        self.stream("materialindex", 8, "int_array", [0; 6])?;
+        self.stream("flags", 3, "int_array", [0; 6])?;
+        self.stream("lightmapScaleBias", 1, "int_array", [0; 6])?;
+        self.close_streams()?;
+
+        self.open("subdivisionData", "CDmePolygonMeshSubdivisionData")?;
+        self.list("subdivisionLevels", "int_array", [0; 24])?;
+        self.empty_items("streams")?;
+        self.close()?;
+        self.close()?;
+
+        self.value("disableShadows", "bool", !shadows as u8)?;
+        self.value("bakelighting", "bool", 1)?;
+        self.value("tintColor", "color", block.get_tint())?;
+        self.value("physicsType", "string", "default")?;
+        self.transform(&vector(middle), "0 0 0")?;
+        self.close()
+    }
+}
+
+impl Block {
+    fn get_material(&self) -> &'static str {
+        match self.block_type {
+            BlockType::Jump | BlockType::Bhop => JUMP_MATERIAL,
+            BlockType::Structure | BlockType::Floor => FLOOR_MATERIAL,
+            BlockType::Sky => SKYBOX_MATERIAL,
+            BlockType::Wall => WALL_MATERIAL,
+            BlockType::Trigger => TRIGGER_MATERIAL,
+        }
+    }
+
+    fn get_tint(&self) -> &'static str {
+        match self.block_type {
+            BlockType::Jump | BlockType::Bhop => JUMP_TINT,
+            _ => WHITE,
+        }
+    }
+}
+
+impl SpawnPoint {
+    fn write_vmap(&self, dmx: &mut Dmx<impl Write>, class: &str) -> io::Result<()> {
+        let origin = [self.origin.x as f64, self.origin.y as f64, self.origin.z as f64 + 8.0];
+        dmx.entity(class, origin, "0 90 0", &[("priority", "0".into()), ("enabled", "1".into())], None)
+    }
+}
+
+impl TeleportTrigger {
+    fn write_vmap(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
+        let origin = center(self.block.origin, self.block.size);
+        dmx.entity("trigger_teleport", origin, "0 0 0", &[
+            ("target", self.destination.clone()),
+            ("spawnflags", "1".into()),
+            ("StartDisabled", "0".into()),
+        ], Some(&self.block))
+    }
+}
+
+impl TeleportDestination {
+    fn write_vmap(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
+        let origin = [self.origin.x as f64, self.origin.y as f64, self.origin.z as f64];
+        dmx.entity("info_teleport_destination", origin, "0 90 0", &[("targetname", self.name.clone())], None)
+    }
+}
+
+// The way a line of text runs on a face, seen from in front of it, and the yaw that points it that way
+fn reading_direction(face: Direction) -> Option<(Point, i32)> {
+    match face {
+        Direction::South => Some((Point { x: 1, y: 0, z: 0 }, 0)),
+        Direction::East => Some((Point { x: 0, y: 1, z: 0 }, 90)),
+        Direction::North => Some((Point { x: -1, y: 0, z: 0 }, 180)),
+        Direction::West => Some((Point { x: 0, y: -1, z: 0 }, 270)),
+        Direction::Up | Direction::Down => None,
+    }
+}
+
+fn write_text(dmx: &mut Dmx<impl Write>, first: &TextBlock, face: Direction, message: &str) -> io::Result<()> {
+    let Some((right, yaw)) = reading_direction(face) else { return Ok(()) };
+    let half = first.size.w as f64 / 2.0;
+    // One sided text goes against the wall behind it. Text you can walk around stays a box.
+    let out = if first.directions.len() == 1 { 1.0 - half } else { half };
+    let middle = center(first.origin, first.size);
+    let right = [right.x as f64, right.y as f64];
+    let origin = [
+        middle[0] - right[0] * half + right[1] * out,
+        middle[1] - right[1] * half - right[0] * out,
+        middle[2],
+    ];
+    dmx.entity("point_worldtext", origin, &format!("0 {yaw} 90"), &[
+        ("message", message.to_string()),
+        ("enabled", "1".into()),
+        ("fullbright", "1".into()),
+        ("color", WHITE.into()),
+        ("world_units_per_pixel", "0.25".into()),
+        ("font_size", (first.size.d * 4).to_string()),
+        ("font_name", "Arial Black".into()),
+        ("justify_horizontal", "0".into()),
+        ("justify_vertical", "1".into()),
+        ("reorient_mode", "0".into()),
+        ("depth_render_offset", "0.125".into()),
+    ], None)
+}
+
+struct Room {
+    min: Point,
+    max: Point,
+}
+
+impl MapIL {
+    pub fn to_vmap_file(&self, filename: impl AsRef<Path>) -> io::Result<()> {
+        let mut dmx = Dmx { w: BufWriter::new(File::create(filename)?), last_id: 0, last_node: 0, needs_comma: false };
+        writeln!(dmx.w, "<!-- dmx encoding keyvalues2 4 format vmap 40 -->")?;
+        writeln!(dmx.w, r#""$prefix_element$""#)?;
+        dmx.open_id()?;
+        dmx.list("map_asset_references", "string_array", [FLOOR_MATERIAL, WALL_MATERIAL, JUMP_MATERIAL, SKYBOX_MATERIAL, TRIGGER_MATERIAL, SKY])?;
+        dmx.close()?;
+
+        writeln!(dmx.w, r#""CMapRootElement""#)?;
+        dmx.open_id()?;
+        dmx.value("isprefab", "bool", 0)?;
+        dmx.value("editorbuild", "int", 9715)?;
+        dmx.value("editorversion", "int", 400)?;
+        dmx.value("itemFile", "string", "")?;
+        dmx.open("defaultcamera", "CStoredCamera")?;
+        dmx.value("position", "vector3", "0 0 0")?;
+        dmx.value("lookat", "vector3", "0 1 0")?;
+        dmx.close()?;
+        dmx.open("3dcameras", "CStoredCameras")?;
+        dmx.value("activecamera", "int", -1)?;
+        dmx.empty_items("cameras")?;
+        dmx.close()?;
+        dmx.open("world", "CMapWorld")?;
+        dmx.node_ids()?;
+        dmx.open_items("children")?;
+        self.write_vmap(&mut dmx)?;
+        dmx.close_items()?;
+        dmx.variables()?;
+        dmx.properties(&[
+            ("classname", "worldspawn".into()),
+            ("skyname", "sky_day01_01".into()),
+            ("startdark", "0".into()),
+            ("pvstype", "0".into()),
+            ("baked_light_index_min", "0".into()),
+            ("baked_light_index_max", "256".into()),
+            ("max_lightmap_resolution", "0".into()),
+            ("lightmap_queries", "1".into()),
+        ])?;
+        dmx.value("nextDecalID", "int", 0)?;
+        dmx.value("fixupEntityNames", "bool", 1)?;
+        dmx.value("mapUsageType", "string", "standard")?;
+        dmx.transform("0 0 0", "0 0 0")?;
+        dmx.close()?;
+
+        dmx.open("visbility", "CVisibilityMgr")?;
+        dmx.node_ids()?;
+        dmx.empty_items("children")?;
+        dmx.variables()?;
+        dmx.empty_items("nodes")?;
+        dmx.list("hiddenFlags", "int_array", [0; 0])?;
+        dmx.transform("0 0 0", "0 0 0")?;
+        dmx.close()?;
+        dmx.open("mapVariables", "CMapVariableSet")?;
+        for name in ["variableNames", "variableValues", "variableTypeNames", "variableTypeParameters"] {
+            dmx.list(name, "string_array", [""; 0])?;
+        }
+        dmx.empty_items("m_ChoiceGroups")?;
+        dmx.close()?;
+        dmx.open("rootSelectionSet", "CMapSelectionSet")?;
+        dmx.empty_items("children")?;
+        dmx.value("selectionSetName", "string", "")?;
+        dmx.value("selectionSetData", "element", "")?;
+        dmx.close()?;
+        dmx.empty_items("m_ReferencedMeshSnapshots")?;
+        dmx.value("m_bIsCordoning", "bool", 0)?;
+        dmx.value("m_bCordonsVisible", "bool", 0)?;
+        dmx.empty_items("nodeInstanceData")?;
+        dmx.close()?;
+        dmx.w.flush()
+    }
+
+    fn write_vmap(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
+        for block in &self.blocks {
+            dmx.mesh(block, true)?;
+        }
+        for block in &self.jump_blocks {
+            dmx.mesh(block, false)?;
+        }
+        for (i, spawn) in self.spawns.iter().enumerate() {
+            let class = if i % 2 == 0 { "info_player_terrorist" } else { "info_player_counterterrorist" };
+            spawn.write_vmap(dmx, class)?;
+        }
+        for trigger in &self.teleport_trigger {
+            trigger.write_vmap(dmx)?;
+        }
+        for destination in &self.teleport_destination {
+            destination.write_vmap(dmx)?;
+        }
+        self.write_texts(dmx)?;
+        self.write_lights(dmx)
+    }
+
+    // Blocks that read on from each other become one line of text
+    fn write_texts(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
+        let mut blocks = self.text_blocks.iter().peekable();
+        while let Some(first) = blocks.next() {
+            let mut message = first.character.to_string();
+            let only_face = first.directions.iter().next().filter(|_| first.directions.len() == 1);
+            if let Some((right, _)) = only_face.and_then(|face| reading_direction(*face)) {
+                let mut last = first;
+                while let Some(next) = blocks.next_if(|next| {
+                    let step = last.size.w;
+                    next.directions == last.directions
+                        && next.origin == last.origin + Point { x: right.x * step, y: right.y * step, z: 0 }
+                }) {
+                    message.push(next.character);
+                    last = next;
+                }
+            }
+            for face in [Direction::North, Direction::East, Direction::South, Direction::West] {
+                if first.directions.contains(&face) {
+                    write_text(dmx, first, face, &message)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn rooms(&self) -> BTreeMap<&str, Room> {
+        let mut rooms: BTreeMap<&str, Room> = BTreeMap::new();
+        for block in &self.blocks {
+            let min = block.origin;
+            let max = min + block.size;
+            let room = rooms.entry(&block.group_id).or_insert(Room { min, max });
+            room.min = Point { x: room.min.x.min(min.x), y: room.min.y.min(min.y), z: room.min.z.min(min.z) };
+            room.max = Point { x: room.max.x.max(max.x), y: room.max.y.max(max.y), z: room.max.z.max(max.z) };
+        }
+        rooms
+    }
+
+    fn write_lights(&self, dmx: &mut Dmx<impl Write>) -> io::Result<()> {
+        let above = [self.env_light.x as f64, self.env_light.y as f64, self.env_light.z as f64];
+        dmx.entity("env_sky", above, "0 0 0", &[
+            ("targetname", "sky".into()),
+            ("skyname", SKY.into()),
+            ("tint_color", "255 255 255".into()),
+            ("brightnessscale", "1.0".into()),
+        ], None)?;
+        // Rooms are stacked, so sunlight would only reach the top ones. Each room gets its own light under the sky.
+        for sky in self.blocks.iter().filter(|b| matches!(b.block_type, BlockType::Sky)) {
+            let middle = center(sky.origin, sky.size);
+            dmx.entity("light_rect", [middle[0], middle[1], sky.origin.z as f64 - 1.0], "90 0 0", &[
+                ("enabled", "1".into()),
+                ("directlight", "1".into()),
+                ("bouncelight", "1".into()),
+                ("bouncescale", "1.0".into()),
+                ("colormode", "0".into()),
+                ("color", "255 255 255".into()),
+                ("brightness_units", "2".into()),
+                ("brightness_nits", CEILING_NITS.into()),
+                ("range", "2048.0".into()),
+                ("skirt", "0.1".into()),
+                ("shape", "0".into()),
+                ("size_params", format!("{} {} 0.15", sky.size.h, sky.size.w)),
+                ("castshadows", "1".into()),
+                ("baked_light_indexing", "0".into()),
+            ], None)?;
+        }
+        for room in self.rooms().values() {
+            let size = Dimension { w: room.max.x - room.min.x, h: room.max.y - room.min.y, d: room.max.z - room.min.z };
+            let half = [size.w as f64 / 2.0, size.h as f64 / 2.0, size.d as f64 / 2.0];
+            dmx.entity("env_light_probe_volume", center(room.min, size), "0 0 0", &[
+                ("StartDisabled", "0".into()),
+                ("moveable", "0".into()),
+                ("box_mins", vector(half.map(|n| -n))),
+                ("box_maxs", vector(half)),
+                ("voxel_size", "48.0".into()),
+                ("flood_fill", "1".into()),
+                ("voxelize", "1".into()),
+                ("storage", "-1".into()),
+                ("indoor_outdoor_level", "0".into()),
+            ], None)?;
+        }
+        Ok(())
+    }
+}

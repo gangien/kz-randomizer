@@ -7,6 +7,7 @@ pub struct Config {
     pub sdhlt_tools_dir: PathBuf,
     pub map_dir: PathBuf,
     pub cstrike_dir: PathBuf,
+    pub cs2_dir: Option<PathBuf>,
 }
 
 static CONFIG: OnceLock<Config> = OnceLock::new();
@@ -35,6 +36,7 @@ impl Config {
             sdhlt_tools_dir: path_var("SDHLT_TOOLS_DIR")?,
             map_dir: path_var("MAP_DIR")?,
             cstrike_dir: path_var("CSTRIKE_DIR")?,
+            cs2_dir: env::var("CS2_DIR").ok().map(PathBuf::from),
         })
     }
 }

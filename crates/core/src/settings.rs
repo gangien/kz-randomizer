@@ -22,6 +22,25 @@ impl TryFrom<u8> for MapType {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum GameType {
+    CS16 = 0, CS2KZ = 1, CS2Vanilla = 2,
+}
+
+impl TryFrom<u8> for GameType {
+    type Error = u8;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(GameType::CS16),
+            1 => Ok(GameType::CS2KZ),
+            2 => Ok(GameType::CS2Vanilla),
+            other => Err(other),
+        }
+    }
+}
+
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -53,6 +72,7 @@ pub struct InputSettings {
     pub magic: [char; 2],
     pub flags: u32,
     pub segments: u8,
+    pub game_type: GameType,
     pub major: u8,
     pub minor: u8,
     pub revision: u8,
@@ -61,11 +81,12 @@ pub struct InputSettings {
 
 impl InputSettings {
 
-    pub fn new(map_type: MapType, difficulty: u8, segments: u8, flags: u32) -> Result<Self, String> {
+    pub fn new(game_type: GameType, map_type: MapType, difficulty: u8, segments: u8, flags: u32) -> Result<Self, String> {
         Self {
             magic: MAGIC.map(char::from),
             flags,
             segments,
+            game_type,
             major: VER_MAJOR,
             minor: VER_MINOR,
             revision: VER_REVISION,
@@ -86,8 +107,8 @@ impl InputSettings {
     }
 
     pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
-        if b.len() < 11 {
-            return Err(format!("settings string is too short: {} bytes, expected 11", b.len()));
+        if b.len() < 12 {
+            return Err(format!("settings string is too short: {} bytes, expected 12", b.len()));
         }
 
         let read_u32 = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
@@ -97,14 +118,16 @@ impl InputSettings {
             return Err("settings string has the wrong magic".to_string());
         }
 
+        let game_type = GameType::try_from(read_u8(7)).map_err(|v| format!("unknown game type {v}"))?;
         let ret = Self {
             magic: std::array::from_fn(|i| b[i] as char),
             flags: read_u32(2),
             segments: read_u8(6),
-            major: read_u8(7),
-            minor: read_u8(8),
-            revision: read_u8(9),
-            build: read_u8(10),
+            game_type,
+            major: read_u8(8),
+            minor: read_u8(9),
+            revision: read_u8(10),
+            build: read_u8(11),
         };
         ret.validate()
     }
@@ -129,6 +152,7 @@ impl InputSettings {
         b.extend(self.magic.iter().map(|&c| c as u8));
         b.extend_from_slice(&self.flags.to_le_bytes());
         b.extend_from_slice(&self.segments.to_le_bytes());
+        b.push(self.game_type as u8);
         b.extend_from_slice(&self.major.to_le_bytes());
         b.extend_from_slice(&self.minor.to_le_bytes());
         b.extend_from_slice(&self.revision.to_le_bytes());
@@ -147,16 +171,16 @@ mod tests {
 
     #[test]
     fn new_settings_survive_base64() {
-        let settings = InputSettings::new(MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
-        assert_eq!(settings.to_base64(), "R0EEAAAAAQAAAAA");
+        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
+        assert_eq!(settings.to_base64(), "R0EEAAAAAQAAAAAA");
 
-        let settings = InputSettings::new(MapType::Mixed, 7, 5, 1 << InputFlags::EmbedTextures as u32).unwrap();
+        let settings = InputSettings::new(GameType::CS2KZ, MapType::Mixed, 7, 5, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let copy = InputSettings::from_base64(&settings.to_base64()).unwrap();
         assert_eq!(format!("{settings:?}"), format!("{copy:?}"));
     }
 
     #[test]
     fn new_rejects_unsupported_flags() {
-        assert!(InputSettings::new(MapType::Simple, 0, 1, 0).is_err());
+        assert!(InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 0).is_err());
     }
 }

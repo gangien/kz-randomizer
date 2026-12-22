@@ -12,22 +12,22 @@ Public Beta:
   - [ ] CS 1.6
   - [ ] CS 2
 - [ ] CS2 KZ
+- [ ] Use Temporary Directory with cleanup
 - [ ] Map Generation
-  - [ ] Some sort of strafing required
+  - [X] Some sort of strafing required
   - [ ] Maze
   - [ ] Column
   - [ ] Levels with a tp trigger, so players can't skip
   - [ ] Generators select game type they can create, default all?
 - [ ] Practice Rooms
-  - [ ] Long Jumps
-  - [ ] Strafing
+  - [X] Long Jumps
+  - [X] Strafing
   - [ ] Ladder
-- [ ] Info In Start Room
+- [X] Info In Start Room
 - [ ] Game Type is Enum
 - [ ] Code Cleanup
-  - [ ] get rid of pub(crate)?
+  - [X] get rid of pub(crate)?
   - [ ] separate out map il and compilers, the map generators into different crates?
-- [ ] Jump Generators have specific Game types allowed
 - [ ] UI should be full featured
   - [ ] include example prompt
 - [ ] Clear Steps
@@ -41,11 +41,11 @@ V2:
   - [ ] Timer
   - [ ] Jump Rules
 - [ ] CS2 Vanilla
+- [ ] Jump Generators have specific Game types allowed
 
 
 TODO:
     Figure out what random procedure to use
-    include seed/settings in map, maybe about room
     use temporary directories for the build, and clean them up
     add an enum for game type
 

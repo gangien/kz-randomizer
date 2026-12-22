@@ -372,12 +372,12 @@ mod tests {
     use crate::map_il::MapIL;
     use crate::map_il_generator::{MapGenerator};
     use crate::rng::SplitMix64;
-    use crate::settings::{InputFlags, InputSettings, MapType};
+    use crate::settings::{GameType, InputFlags, InputSettings, MapType};
 
     const SEEDS: u64 = 300;
 
     fn segment() -> Segment {
-        let settings = InputSettings::new(MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
+        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let mut map_il = MapIL {
             blocks: vec![],
             jump_blocks: vec![],

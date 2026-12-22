@@ -2,11 +2,11 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
-use crate::compile::create_bsp;
+use crate::compile::{create_bsp, create_vpk, Cs2Paths};
 use crate::config::Config;
 use crate::map_il_generator::MapGenerator;
 use crate::progress::Progress;
-use crate::settings::InputSettings;
+use crate::settings::{GameType, InputSettings};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildRequest {
@@ -46,9 +46,17 @@ pub fn build_map(request: &BuildRequest, mut on_progress: impl FnMut(Progress)) 
 
     on_progress(Progress::Generating);
     let map_il = MapGenerator::new(request.settings.clone(), request.seed, request.settings_b64.clone()).generate_map(request.seed);
-    map_il.to_map_file(config.map_dir.join(format!("{map_name}.map"))).map_err(BuildError::WriteMap)?;
-
-    create_bsp(map_name, on_progress).map_err(BuildError::Compile)
+    match request.settings.game_type {
+        GameType::CS16 => {
+            map_il.to_map_file(config.map_dir.join(format!("{map_name}.map"))).map_err(BuildError::WriteMap)?;
+            create_bsp(map_name, on_progress).map_err(BuildError::Compile)
+        }
+        GameType::CS2KZ | GameType::CS2Vanilla => {
+            let paths = Cs2Paths::new(map_name).map_err(BuildError::Config)?;
+            map_il.to_vmap_file(&paths.vmap).map_err(BuildError::WriteMap)?;
+            create_vpk(&paths, on_progress).map_err(BuildError::Compile)
+        }
+    }
 }
 
 fn is_valid_map_name(name: &str) -> bool {
