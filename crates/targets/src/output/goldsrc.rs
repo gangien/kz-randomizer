@@ -161,7 +161,6 @@ fn block_texture(block: &Block) -> String {
 
 fn write_text_block(w: &mut impl Write, block: &TextBlock) -> io::Result<()> {
     writeln!(w, "{{")?;
-    // TODO find a way to null out other sides?
     Face::new(block.origin, block.size, Direction::Up, text_texture(block, block.directions.contains(&Direction::Up)), 1, 1).write(w)?;
     Face::new(block.origin, block.size, Direction::Down, text_texture(block, block.directions.contains(&Direction::Down)), 1, 1).write(w)?;
     Face::new(block.origin, block.size, Direction::East, text_texture(block, block.directions.contains(&Direction::East)), 1, 1).write(w)?;
@@ -221,7 +220,6 @@ fn write_header(w: &mut impl Write) -> io::Result<()> {
 }
 
 pub fn to_map_file(map_il: &MapIL, filename: impl AsRef<Path>) -> io::Result<()> {
-    // TODO create pattern instead of just hardcode filename
     let mut w = BufWriter::new(File::create(filename)?);
     write_map(&mut w, map_il)?;
     w.flush()

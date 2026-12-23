@@ -34,12 +34,12 @@ impl MapGenerator {
 
         self.generate_starting_text(ctx, segment);
         if self.settings.has_flag(InputFlags::Timer) {
-            ctx.map_il.timer_start = Some(IntraSegmentPoint{x: 168, y: 440, z: 56}.convert(segment));
+            ctx.map_il.timer_start = Some(IntraSegmentPoint{x: 168, y: 440, z: 24}.convert(segment));
             if self.settings.game_type == GameType::CS16 {
                 ctx.map_il.jump_blocks.push(Block {
                     block_type: BlockType::Wall,
                     origin: IntraSegmentPoint{x: 152, y: 440, z: 0}.convert(segment),
-                    size: Dimension{w: 32, h: 16, d: 96},
+                    size: Dimension{w: WALL_THICKNESS, h: WALL_THICKNESS / 2, d: WALL_THICKNESS * 2},
                     group_id: segment_index.to_string(),
                 });
             }

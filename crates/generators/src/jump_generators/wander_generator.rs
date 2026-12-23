@@ -7,11 +7,14 @@ use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 use super::jump_physics::{air_time, direction_towards, max_gap, place, run_up_speed, snap, sweep_hits, Rect, GRID};
 
 const WALL_CLEARANCE: i32 = 16;
-const MIN_SIZE: i32 = 64;
-const MAX_SIZE: i32 = 128;
+const MIN_SIZE: i32 = 32;
+const MAX_SIZE: i32 = 48;
+// The blocks on both sides of a wall. Smaller ones leave too little run-up to get around it.
+const MIN_WALLED_SIZE: i32 = 48;
 const MIN_GAP: i32 = 48;
 
-const GAP_SAFETY: f64 = 0.8;
+// Gaps are at least this part of the longest one that can be made
+const SHORTEST_GAP: f64 = 0.8;
 const RISE_SAFETY: f64 = 0.75;
 const RISE_NOISE: i32 = 16;
 const PACE_SLACK: f64 = 0.35;
@@ -25,14 +28,18 @@ const STRAFE_SPACE: i32 = 48;
 
 // The tall blocks in the way of some of the other jumps. There's always a straight line past them.
 // This is how many jumps there are for each one, at most.
-const JUMPS_PER_OBSTACLE: usize = 3;
-const OBSTACLE_TRIES: usize = 150;
-const MIN_OBSTACLE: i32 = 16;
-const MAX_OBSTACLE: i32 = 64;
+const JUMPS_PER_OBSTACLE: usize = 2;
+const OBSTACLE_SHIFT: f64 = 32.0;
+const OBSTACLE_TRIES: usize = 400;
+// Their size across the jump, and along it
+const MIN_OBSTACLE: i32 = 96;
+const MAX_OBSTACLE: i32 = 160;
+const MIN_OBSTACLE_DEPTH: i32 = 32;
+const MAX_OBSTACLE_DEPTH: i32 = 64;
 const OBSTACLE_HEIGHT: i32 = 112;
-const OBSTACLE_OVERLAP: i32 = 8;
+const OBSTACLE_OVERLAP: i32 = 4;
 // How far a player who takes that line stays away from the obstacle
-const OBSTACLE_MARGIN: i32 = 4;
+const OBSTACLE_MARGIN: i32 = 2;
 
 const SIZES_PER_BLOCK: usize = 10;
 const DIRECTIONS_PER_SIZE: usize = 8;
@@ -77,7 +84,7 @@ impl JumpGenerator for WanderGenerator {
             });
             if let Some(wall) = platform.wall {
                 ctx.map_il.jump_blocks.push(Block {
-                    block_type: BlockType::Wall,
+                    block_type: BlockType::Structure,
                     origin: Point { x: wall.area.x0, y: wall.area.y0, z: platform.top - WALL_THICKNESS },
                     size: Dimension { w: wall.area.w(), h: wall.area.h(), d: WALL_THICKNESS + STRAFE_WALL_HEIGHT },
                     group_id: ctx.segment_index.to_string(),
@@ -175,7 +182,7 @@ impl<'a> Course<'a> {
             obstacle: None,
         };
 
-        let typical_gap = (MIN_GAP as f64 + GAP_SAFETY * max_gap(rules, max_rise, rules.max_speed)) / 2.0;
+        let typical_gap = (1.0 + SHORTEST_GAP) / 2.0 * longest_gap(rules, max_rise, run_up_speed(rules, MIN_SIZE as f64));
         let stride = (MIN_SIZE + MAX_SIZE) as f64 / 2.0 + typical_gap;
         let climbs = (end.top - floor_top) as f64 / max_rise as f64;
 
@@ -224,7 +231,8 @@ impl<'a> Course<'a> {
             let next = if walled.contains(&path.len()) {
                 self.walled_block(rng, &path, top, jumps_after)
             } else {
-                self.next_block(rng, &path, top, jumps_after, walls_after)
+                let smallest = if walled.contains(&(path.len() + 1)) { MIN_WALLED_SIZE } else { MIN_SIZE };
+                self.next_block(rng, &path, top, smallest, jumps_after, walls_after)
             };
             match next {
                 Some(block) => path.push(block),
@@ -258,10 +266,16 @@ impl<'a> Course<'a> {
     fn obstacle(&self, rng: &mut dyn Rng, path: &[Platform], jump: usize) -> Option<Obstacle> {
         let (from, to) = (&path[jump - 1], &path[jump]);
         let ((ax, ay), (bx, by)) = (from.area.centre(), to.area.centre());
-        let w = rng.range(MIN_OBSTACLE / 16, MAX_OBSTACLE / 16) * 16;
-        let h = rng.range(MIN_OBSTACLE / 16, MAX_OBSTACLE / 16) * 16;
-        let mut aside = || (rng.next_f64() * 2.0 - 1.0) * MAX_OBSTACLE as f64;
-        let area = Rect::centred((ax + bx) / 2.0 + aside(), (ay + by) / 2.0 + aside(), w, h);
+        let across = rng.range(MIN_OBSTACLE / 16, MAX_OBSTACLE / 16) * 16;
+        let along = rng.range(MIN_OBSTACLE_DEPTH / 16, MAX_OBSTACLE_DEPTH / 16) * 16;
+        // It sticks out to one side, with an end near the middle of the jump
+        let mut shift = || (rng.next_f64() * 2.0 - 1.0) * OBSTACLE_SHIFT;
+        let aside = (across as f64 / 2.0 + shift()).copysign(shift());
+        let area = if (bx - ax).abs() > (by - ay).abs() {
+            Rect::centred((ax + bx) / 2.0 + shift(), (ay + by) / 2.0 + aside, along, across)
+        } else {
+            Rect::centred((ax + bx) / 2.0 + aside, (ay + by) / 2.0 + shift(), across, along)
+        };
         // If a higher block is close enough to land on top of it, it goes up to the ceiling
         let mut top = from.top.max(to.top) + OBSTACLE_HEIGHT;
         if path.iter().chain([&self.end]).any(|block| self.reachable(block, &Platform { area, top, ..self.end })) {
@@ -289,15 +303,14 @@ impl<'a> Course<'a> {
 
     // A straight jump from the edge of one block to the edge of the other that misses the obstacle
     fn line_past(&self, from: &Platform, to: &Platform, obstacle: &Rect) -> Option<((i32, i32), (i32, i32))> {
-        // Run-ups can be short here, and players speed up slower in the Vanilla mode of CS2 KZ
-        let slowest = JumpRules { accelerate: self.rules.accelerate.min(JumpRules::cs2().accelerate), ..*self.rules };
         let in_a_line = obstacle.grown(self.rules.player_width / 2 + OBSTACLE_MARGIN);
         let ends = to.area.edge();
         from.area.edge().into_iter().flat_map(|start| ends.iter().map(move |&end| (start, end))).find(|&(start, end)| {
             let (dx, dy) = ((end.0 - start.0) as f64, (end.1 - start.1) as f64);
             let gap = (dx * dx + dy * dy).sqrt();
-            let speed = run_up_speed(&slowest, from.area.runway(start, (dx / gap, dy / gap)));
-            gap <= GAP_SAFETY * max_gap(self.rules, to.top - from.top, speed) && !sweep_hits(&Rect::point(start.0, start.1), &Rect::point(end.0, end.1), &in_a_line)
+            let runway = from.area.runway(start, (dx / gap, dy / gap));
+            let speed = self.run_up_speed(runway);
+            gap <= longest_gap(self.rules, to.top - from.top, speed) && !sweep_hits(&Rect::point(start.0, start.1), &Rect::point(end.0, end.1), &in_a_line)
         })
     }
 
@@ -343,17 +356,18 @@ impl<'a> Course<'a> {
         tops
     }
 
-    fn next_block(&self, rng: &mut dyn Rng, path: &[Platform], top: i32, jumps_after: usize, walls_after: usize) -> Option<Platform> {
+    fn next_block(&self, rng: &mut dyn Rng, path: &[Platform], top: i32, smallest: i32, jumps_after: usize, walls_after: usize) -> Option<Platform> {
         let from = &path[path.len() - 1];
         let towards_end = from.area.offset_to(&self.end.area);
         let widest = self.gap_limit(from, top);
 
         for _ in 0..SIZES_PER_BLOCK {
-            let w = rng.range(MIN_SIZE / 16, MAX_SIZE / 16) * 16;
-            let h = rng.range(MIN_SIZE / 16, MAX_SIZE / 16) * 16;
-            let speed = run_up_speed(self.rules, w.min(h) as f64);
+            let w = rng.range(smallest / 16, MAX_SIZE / 16) * 16;
+            let h = rng.range(smallest / 16, MAX_SIZE / 16) * 16;
+            let speed = self.run_up_speed(w.min(h) as f64);
 
-            let gap = MIN_GAP as f64 + rng.next_f64() * (widest - MIN_GAP as f64).max(0.0);
+            let shortest = (SHORTEST_GAP * widest).max(MIN_GAP as f64);
+            let gap = shortest + rng.next_f64() * (widest - shortest).max(0.0);
 
             for _ in 0..DIRECTIONS_PER_SIZE {
                 let area = place(&from.area, w, h, direction_towards(rng, towards_end), gap);
@@ -374,7 +388,7 @@ impl<'a> Course<'a> {
         let wall_y1 = wall_y0 + WALL_THICKNESS;
 
         for _ in 0..SIZES_PER_BLOCK {
-            let h = rng.range(MIN_SIZE / 16, MAX_SIZE / 16) * 16;
+            let h = rng.range(MIN_WALLED_SIZE / 16, MAX_SIZE / 16) * 16;
             let sticks_out = rng.range(2, 3) * 4;
 
             let area = Rect { y0: from.y1 + STRAFE_GAP, y1: from.y1 + STRAFE_GAP + h, ..from };
@@ -393,7 +407,7 @@ impl<'a> Course<'a> {
                 }
             };
 
-            let speed = run_up_speed(self.rules, area.w().min(h) as f64);
+            let speed = self.run_up_speed(area.w().min(h) as f64);
             let block = Platform { area, top, speed, wall: Some(wall), obstacle: None };
             if self.room.contains(&wall.way_round) && self.fits(path, &block, jumps_after) && self.walls_are_clear(&[path, &[block]].concat()) {
                 return Some(block);
@@ -455,8 +469,14 @@ impl<'a> Course<'a> {
         covered >= share * (1.0 - PACE_SLACK) && covered <= share * (1.0 + PACE_SLACK)
     }
 
+    // CS2 KZ players speed up slower if they switch to the plugin's Vanilla mode
+    fn run_up_speed(&self, runway: f64) -> f64 {
+        let slowest = JumpRules { accelerate: self.rules.accelerate.min(JumpRules::cs2().accelerate), ..*self.rules };
+        run_up_speed(&slowest, runway - one_tick(self.rules))
+    }
+
     fn gap_limit(&self, from: &Platform, top: i32) -> f64 {
-        GAP_SAFETY * max_gap(self.rules, top - from.top, from.speed)
+        longest_gap(self.rules, top - from.top, from.speed)
     }
 
     fn makeable(&self, from: &Platform, to: &Platform) -> bool {
@@ -476,6 +496,16 @@ impl<'a> Course<'a> {
         let clearance = self.rules.player_width;
         other.top > a.top.min(b.top) && sweep_hits(&a.area, &b.area, &other.area.grown(clearance))
     }
+}
+
+// The longest gap for a straight jump without strafing, by a player who jumps with their middle up to a tick before
+// the edge and lands with half their width on the next block
+fn longest_gap(rules: &JumpRules, rise: i32, speed: f64) -> f64 {
+    max_gap(rules, rise, speed) - rules.player_width as f64 / 2.0 - one_tick(rules)
+}
+
+fn one_tick(rules: &JumpRules) -> f64 {
+    rules.max_speed / rules.tick_rate
 }
 
 #[cfg(test)]
@@ -748,9 +778,11 @@ mod tests {
             };
             WanderGenerator.generate_jumps(&mut ctx, seg).unwrap();
 
-            let is_wall = |block: &Block| block.block_type == BlockType::Wall;
-            let walls: Vec<usize> = (0..map_il.jump_blocks.len()).filter(|&i| is_wall(&map_il.jump_blocks[i])).collect();
-            let obstacles = map_il.jump_blocks.iter().filter(|block| block.block_type == BlockType::Structure).count();
+            // The obstacles come after all the platforms and walls
+            let last_platform = map_il.jump_blocks.iter().rposition(|block| block.block_type == BlockType::Jump).unwrap();
+            let structures = (0..map_il.jump_blocks.len()).filter(|&i| map_il.jump_blocks[i].block_type == BlockType::Structure);
+            let (walls, obstacles): (Vec<usize>, Vec<usize>) = structures.partition(|&i| i < last_platform);
+            let obstacles = obstacles.len();
             assert!((1..=map_il.jump_blocks.len() / JUMPS_PER_OBSTACLE).contains(&obstacles));
             let course = Course::new(&seg, &jump_rules);
             assert!((course.min_walls..=course.max_walls).contains(&(walls.len() as i32)));

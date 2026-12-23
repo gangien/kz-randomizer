@@ -269,9 +269,9 @@ mod tests {
     #[test]
     fn a_seed_keeps_giving_the_same_map() {
         let saved_maps = [
-            (GameType::CS16, 0x9b90a1375df2e8f9),
-            (GameType::CS2KZ, 0xaf22af21329de4b9),
-            (GameType::CS2Vanilla, 0x213b5fd76371ddd4),
+            (GameType::CS16, 0x16d7d9b293a0669b),
+            (GameType::CS2KZ, 0xb2381406f5662891),
+            (GameType::CS2Vanilla, 0x43f20f331ced4390),
         ];
         for (game_type, saved) in saved_maps {
             let map_il = generate_without_version(&request(game_type, 2, every_flag(), 1234));

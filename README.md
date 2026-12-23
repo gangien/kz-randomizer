@@ -8,11 +8,11 @@ The map will have 16 CT spawn points along with the usual start/stop timer.
 
         
 Public Beta:
-- [X] Timers
-  - [ ] CS 2
+- [ ] CS 2 Timer
 - [ ] Map Generation
   - [ ] Maze
   - [ ] Column
+- [ ] Have the save file include md5 sum
 - [ ] Code Cleanup
   - [ ] Code Inspection?
 
