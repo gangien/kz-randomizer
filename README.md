@@ -15,7 +15,7 @@ Public Beta:
 - [ ] Code Cleanup
   - [ ] Code Inspection?
 - [ ] Enum for generator, then have a bitvector in the settings for allowed generators.
-- [ ] Make cs2 blocks look better
+- [X] Make cs2 blocks look better
 - [ ] GitHub Repo
 
 Public Release:

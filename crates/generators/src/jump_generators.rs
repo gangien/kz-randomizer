@@ -1,6 +1,6 @@
 pub mod jump_generator;
 pub mod jump_physics;
-pub mod basic_generator;
+pub mod column_generator;
 pub mod maze_generator;
 pub mod wander_generator;
 
