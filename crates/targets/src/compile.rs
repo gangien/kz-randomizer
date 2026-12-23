@@ -2,7 +2,7 @@ use std::env;
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use crate::build_dir::BuildDir;
@@ -37,13 +37,21 @@ pub trait Target {
 pub struct GoldSrc {
     pub sdhlt_tools_dir: PathBuf,
     pub cstrike_dir: PathBuf,
+    pub work_dir: PathBuf,
 }
 
 impl GoldSrc {
-    pub fn from_env() -> Result<GoldSrc, String> {
+    // A debug build works in tmp, in the folder the program was started from
+    pub fn from_env(debug: bool) -> Result<GoldSrc, String> {
+        let work_dir = if debug {
+            path::absolute("tmp").map_err(|e| format!("couldn't find the folder for debug files: {e}"))?
+        } else {
+            env::temp_dir()
+        };
         Ok(GoldSrc {
             sdhlt_tools_dir: path_var("SDHLT_TOOLS_DIR")?,
             cstrike_dir: path_var("CSTRIKE_DIR")?,
+            work_dir,
         })
     }
 
@@ -68,7 +76,7 @@ impl Target for GoldSrc {
     }
 
     fn write(&self, map_il: &MapIL, map_name: &str) -> Result<BuildDir, TargetError> {
-        let build_dir = BuildDir::new(&env::temp_dir())?;
+        let build_dir = BuildDir::new(&self.work_dir)?;
         fs::write(build_dir.source().join("kz_randomizer.wad"), WAD)?;
         goldsrc::to_map_file(map_il, build_dir.source().join(format!("{map_name}.map")))?;
         Ok(build_dir)
@@ -216,6 +224,7 @@ mod tests {
         GoldSrc {
             sdhlt_tools_dir: dir.path().join("tools"),
             cstrike_dir: dir.path().join("cstrike"),
+            work_dir: dir.path().join("work"),
         }
     }
 
@@ -244,6 +253,14 @@ mod tests {
         assert!(error(target.check()).contains("CSTRIKE_DIR"));
         fs::create_dir_all(target.cstrike_dir.join("maps")).unwrap();
         assert!(target.check().is_ok());
+    }
+
+    #[test]
+    fn goldsrc_builds_in_its_work_folder() {
+        let dir = tempdir().unwrap();
+        let build_dir = goldsrc_in(&dir).write(&MapIL::default(), "KZ_Mine").unwrap();
+        assert_eq!(build_dir.source().parent(), Some(dir.path().join("work").as_path()));
+        assert!(build_dir.source().join("KZ_Mine.map").is_file());
     }
 
     #[test]

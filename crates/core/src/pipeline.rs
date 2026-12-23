@@ -16,6 +16,15 @@ pub struct BuildRequest {
     pub seed: u64,
     pub map_name: String,
     pub settings_b64: String,
+    // Keeps the files of the build. CS 1.6 maps are also built in tmp instead of the system's temporary folder.
+    pub debug: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Built {
+    pub installed: PathBuf,
+    // Where the files of a debug build are
+    pub files: Option<PathBuf>,
 }
 
 #[derive(Debug)]
@@ -51,33 +60,37 @@ pub fn generate(request: &BuildRequest) -> Result<MapIL, BuildError> {
         .map_err(BuildError::Generate)
 }
 
-pub fn build_map(request: &BuildRequest, on_progress: impl FnMut(Progress)) -> Result<PathBuf, BuildError> {
+pub fn build_map(request: &BuildRequest, on_progress: impl FnMut(Progress)) -> Result<Built, BuildError> {
     if !is_valid_map_name(&request.map_name) {
         return Err(BuildError::MapName(request.map_name.clone()));
     }
-    let target = target_for(request.settings.game_type).map_err(BuildError::Config)?;
+    let target = target_for(request).map_err(BuildError::Config)?;
     build_for(target.as_ref(), request, on_progress)
 }
 
-fn target_for(game_type: GameType) -> Result<Box<dyn Target>, String> {
+fn target_for(request: &BuildRequest) -> Result<Box<dyn Target>, String> {
     load_env()?;
-    Ok(match game_type {
-        GameType::CS16 => Box::new(GoldSrc::from_env()?),
+    Ok(match request.settings.game_type {
+        GameType::CS16 => Box::new(GoldSrc::from_env(request.debug)?),
         GameType::CS2KZ | GameType::CS2Vanilla => Box::new(Source2::from_env()?),
     })
 }
 
-fn build_for(target: &dyn Target, request: &BuildRequest, mut on_progress: impl FnMut(Progress)) -> Result<PathBuf, BuildError> {
+fn build_for(target: &dyn Target, request: &BuildRequest, mut on_progress: impl FnMut(Progress)) -> Result<Built, BuildError> {
     let map_name = &request.map_name;
     target.check().map_err(BuildError::Check)?;
 
     on_progress(Progress::Generating);
     let map_il = generate(request)?;
     let mut build_dir = target.write(&map_il, map_name).map_err(BuildError::WriteMap)?;
+    if request.debug {
+        build_dir.keep();
+    }
     let compiled = target.compile(&build_dir, map_name, &mut on_progress).map_err(|e| BuildError::Compile(keep_files(&mut build_dir, e)))?;
 
     on_progress(Progress::Copying);
-    target.install(&compiled, map_name).map_err(|e| BuildError::Install(keep_files(&mut build_dir, e)))
+    let installed = target.install(&compiled, map_name).map_err(|e| BuildError::Install(keep_files(&mut build_dir, e)))?;
+    Ok(Built { installed, files: request.debug.then(|| build_dir.source().to_path_buf()) })
 }
 
 fn keep_files(build_dir: &mut BuildDir, error: TargetError) -> TargetError {
@@ -100,7 +113,7 @@ mod tests {
     use std::io::{self, Write};
     use std::path::{Path, PathBuf};
 
-    use super::{build_for, generate, is_valid_map_name, load_command, BuildError, BuildRequest};
+    use super::{build_for, generate, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
     use kz_generators::map_il_generator::MapGenerator;
     use kz_generators::settings::{GameType, InputFlags, InputSettings, MapType, MAX_SEGMENTS, VERSION};
     use kz_map_il::map_il::MapIL;
@@ -117,7 +130,7 @@ mod tests {
 
     fn request(game_type: GameType, segments: u8, flags: u32, seed: u64) -> BuildRequest {
         let settings = InputSettings::new(game_type, MapType::Simple, 0, segments, flags).unwrap();
-        BuildRequest { settings, seed, map_name: "test".to_string(), settings_b64: settings.to_base64() }
+        BuildRequest { settings, seed, map_name: "test".to_string(), settings_b64: settings.to_base64(), debug: false }
     }
 
     struct Hash(u64);
@@ -175,20 +188,28 @@ mod tests {
         FakeTarget { dir: tempfile::tempdir().unwrap(), steps: RefCell::default(), fails_at }
     }
 
-    fn build_with(target: &FakeTarget) -> (Result<PathBuf, BuildError>, Vec<Progress>) {
+    fn build_with(target: &FakeTarget, debug: bool) -> (Result<Built, BuildError>, Vec<Progress>) {
         let mut progress = vec![];
-        let result = build_for(target, &request(GameType::CS16, 1, FEWEST_FLAGS, 1), |step| progress.push(step));
+        let request = BuildRequest { debug, ..request(GameType::CS16, 1, FEWEST_FLAGS, 1) };
+        let result = build_for(target, &request, |step| progress.push(step));
         (result, progress)
     }
 
     #[test]
     fn a_build_does_every_step_and_returns_the_installed_map() {
         let target = fake_target("nothing");
-        let (result, progress) = build_with(&target);
-        assert_eq!(result.unwrap(), Path::new("installed").join("compiled").join("test"));
+        let (result, progress) = build_with(&target, false);
+        assert_eq!(result.unwrap(), Built { installed: Path::new("installed").join("compiled").join("test"), files: None });
         assert_eq!(*target.steps.borrow(), ["check", "write", "compile", "install"]);
         assert_eq!(progress, [Progress::Generating, Progress::Compiling("tool"), Progress::Copying]);
         assert_eq!(fs::read_dir(&target.dir).unwrap().count(), 0, "the build should clean up");
+    }
+
+    #[test]
+    fn a_debug_build_keeps_its_files() {
+        let target = fake_target("nothing");
+        let files = build_with(&target, true).0.unwrap().files.unwrap();
+        assert!(files.starts_with(&target.dir) && files.is_dir());
     }
 
     #[test]
@@ -202,7 +223,7 @@ mod tests {
         ];
         for (i, error) in errors.into_iter().enumerate() {
             let target = fake_target(all[i]);
-            let message = build_with(&target).0.unwrap_err().to_string();
+            let message = build_with(&target, false).0.unwrap_err().to_string();
             assert_eq!(message.lines().next(), Some(error));
             assert_eq!(*target.steps.borrow(), all[..=i]);
 
@@ -242,9 +263,9 @@ mod tests {
     #[test]
     fn a_seed_keeps_giving_the_same_map() {
         let saved_maps = [
-            (GameType::CS16, 0xaa3c3d1ff81c1a07),
-            (GameType::CS2KZ, 0xc18f63487e5200f6),
-            (GameType::CS2Vanilla, 0x8b5e7ed954b2821e),
+            (GameType::CS16, 0x2c389b253b6aeca5),
+            (GameType::CS2KZ, 0xe1f46787c62c6ea9),
+            (GameType::CS2Vanilla, 0xd32998a59e8105a5),
         ];
         for (game_type, saved) in saved_maps {
             let map_il = generate_without_version(&request(game_type, 3, every_flag(), 1234));

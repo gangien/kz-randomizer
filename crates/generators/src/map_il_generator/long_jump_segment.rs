@@ -14,8 +14,12 @@ impl MapGenerator {
         let block_length = 128;
         let left_width = 128;
         let block_height = 16;
-        let gap_step = 1;
-        let mut gap = 240;
+        let (min_gap, gap_step) = match self.settings.game_type {
+            GameType::CS16 => (240, 1),
+            GameType::CS2KZ => (262, 1),
+            GameType::CS2Vanilla => (226, 1),
+        };
+        let mut gap = min_gap;
         let mut y = 320;
 
         let dim = SegmentDimension{w: 1, h: 8, d: 1 };
@@ -58,5 +62,23 @@ impl MapGenerator {
 
         ctx.segment_index = previous_index;
         Ok(segment)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map_il_generator::tests::with_game;
+
+    #[test]
+    fn long_jumps_fit_the_game() {
+        for (game_type, first, last) in [(GameType::CS16, 240, 262), (GameType::CS2KZ, 262, 284), (GameType::CS2Vanilla, 226, 248)] {
+            let map_il = with_game(game_type, |generator, ctx| {
+                generator.generate_lj_segment(ctx).unwrap();
+                ctx.map_il.clone()
+            });
+            let gaps: Vec<i32> = map_il.jump_blocks.chunks(2).map(|row| row[1].origin.x - row[0].origin.x - row[0].size.w).collect();
+            assert_eq!(gaps, (first..=last).collect::<Vec<i32>>(), "{game_type:?}");
+        }
     }
 }

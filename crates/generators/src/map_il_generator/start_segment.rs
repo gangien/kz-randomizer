@@ -67,7 +67,7 @@ impl MapGenerator {
     }
 
     fn generate_starting_text(&self, ctx: &mut JumpContext, segment: Segment) {
-        let credits = ["http://github.com/INSERTR HERE","Credits: gangien"].map(String::from);
+        let credits = ["KZ Randomizer", "http://github.com/INSERTR HERE","Credits: gangien"].map(String::from);
 
         let mut credits_origin = IntraSegmentPoint{x: 0, y: WALL_THICKNESS, z: WALL_THICKNESS}.convert(segment);
         for str in credits.iter().rev() {
@@ -80,6 +80,7 @@ impl MapGenerator {
             self.settings_b64.clone(),
             format!("Seed: {}", self.seed),
             format!("Version: {}", self.version),
+            format!("Segments: {}", self.settings.segments),
             format!("Game: {:?}", self.settings.game_type),
             "Flags:".to_string(),
         ];

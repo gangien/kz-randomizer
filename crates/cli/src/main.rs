@@ -21,9 +21,12 @@ fn main() -> ExitCode {
 
     println!("settings = {:?}", request.settings);
     match build_map(&request, |progress| println!("{progress}")) {
-        Ok(installed) => {
-            println!("Done: the map is at {}", installed.display());
-            println!("To play it, type this in the game's console: {}", load_command(&installed));
+        Ok(built) => {
+            println!("Done: the map is at {}", built.installed.display());
+            println!("To play it, type this in the game's console: {}", load_command(&built.installed));
+            if let Some(files) = built.files {
+                println!("The files of this build are kept for a day, in {}", files.display());
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
@@ -37,6 +40,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<BuildRequest, St
     let mut settingsStr = String::new();
     let mut seed = String::new();
     let mut outputPattern = String::new();
+    let mut debug = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--settings" => {
@@ -54,6 +58,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<BuildRequest, St
                 println!("output = {:?}", value);
                 outputPattern = value.ok_or("--output needs a value")?;
             }
+            "--debug" => debug = true,
             other => println!("unknown argument: {other}"),
         }
     }
@@ -69,5 +74,5 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<BuildRequest, St
     let settings = InputSettings::from_base64(&settingsStr).map_err(|e| format!("settings: {e}"))?;
     let seed = seed.trim().parse().map_err(|_| format!("seed must be a whole number, got {seed:?}"))?;
     let map_name = Path::new(&outputPattern).with_extension("").display().to_string();
-    Ok(BuildRequest { settings, seed, map_name, settings_b64: settingsStr })
+    Ok(BuildRequest { settings, seed, map_name, settings_b64: settingsStr, debug })
 }

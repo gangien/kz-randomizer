@@ -1,10 +1,9 @@
-use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
-use kz_randomizer_core::pipeline::{build_map, is_valid_map_name, load_command, BuildError, BuildRequest};
+use kz_randomizer_core::pipeline::{build_map, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
 use kz_randomizer_core::progress::Progress;
 use kz_randomizer_core::settings::{GameType, InputFlags, InputSettings, MapType, MAX_SEGMENTS, VERSION};
 
@@ -12,13 +11,13 @@ use crate::{hammer, steam};
 
 enum Message {
     Progress(Progress),
-    Finished(Result<PathBuf, BuildError>),
+    Finished(Result<Built, BuildError>),
 }
 
 enum Status {
     Idle,
     Building { receiver: Receiver<Message>, progress: Option<Progress> },
-    Done(PathBuf),
+    Done(Built),
     Failed(String),
 }
 
@@ -26,6 +25,7 @@ pub struct LauncherApp {
     settings: InputSettings,
     settings_text: String,
     seed: String,
+    debug: bool,
     map_name: String,
     status: Status,
     logo: egui::TextureHandle,
@@ -40,6 +40,7 @@ impl LauncherApp {
             settings,
             settings_text: settings.to_base64(),
             seed: time_seed().to_string(),
+            debug: false,
             map_name: "out".to_string(),
             status: Status::Idle,
             logo: ctx.load_texture("logo", logo, egui::TextureOptions::LINEAR),
@@ -66,7 +67,7 @@ impl LauncherApp {
         if !is_valid_map_name(&map_name) {
             return Err(BuildError::MapName(map_name).to_string());
         }
-        Ok(BuildRequest { settings, seed, map_name, settings_b64 })
+        Ok(BuildRequest { settings, seed, map_name, settings_b64, debug: self.debug })
     }
 
     fn settings_controls(&mut self, ui: &mut egui::Ui) {
@@ -120,6 +121,7 @@ impl LauncherApp {
             if ui.button("New").clicked() {
                 self.seed = time_seed().to_string();
             }
+            ui.checkbox(&mut self.debug, "Debug").on_hover_text("Keeps the files of the build for a day. CS 1.6 maps are built in the tmp folder.");
         });
         ui.end_row();
 
@@ -174,8 +176,11 @@ impl LauncherApp {
     fn show_status(&self, ui: &mut egui::Ui) {
         match &self.status {
             Status::Idle | Status::Building { .. } => {}
-            Status::Done(installed) => {
-                let text = format!("Done: the map is at {}. To play it, type this in the game's console: {}", installed.display(), load_command(installed));
+            Status::Done(built) => {
+                let mut text = format!("Done: the map is at {}. To play it, type this in the game's console: {}", built.installed.display(), load_command(&built.installed));
+                if let Some(files) = &built.files {
+                    text += &format!("\nThe files of this build are kept for a day, in {}", files.display());
+                }
                 ui.add(egui::Label::new(text).wrap());
             }
             Status::Failed(message) => {
@@ -191,7 +196,7 @@ impl LauncherApp {
                     *progress = Some(latest);
                     continue;
                 }
-                Ok(Message::Finished(Ok(installed))) => Status::Done(installed),
+                Ok(Message::Finished(Ok(built))) => Status::Done(built),
                 Ok(Message::Finished(Err(e))) => Status::Failed(e.to_string()),
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => Status::Failed("the build stopped unexpectedly".to_string()),
@@ -259,8 +264,8 @@ fn flag_name(flag: InputFlags) -> &'static str {
 
 fn command_line(request: &BuildRequest) -> String {
     format!(
-        "cargo run -p kz-randomizer -- --settings {} --seed {} --output {}",
-        request.settings_b64, request.seed, request.map_name,
+        "cargo run -p kz-randomizer -- --settings {} --seed {}{} --output {}",
+        request.settings_b64, request.seed, if request.debug { " --debug" } else { "" }, request.map_name,
     )
 }
 

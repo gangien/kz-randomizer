@@ -205,9 +205,13 @@ mod tests {
     use crate::jump_generators::wander_generator::WanderGenerator;
     use crate::settings::{GameType, InputFlags, MapType};
 
-    // Runs `make` on an empty CS 1.6 map
-    pub fn with_context<T>(jump_rules: JumpRules, map_rules: MapRules, make: impl FnOnce(&MapGenerator, &mut JumpContext) -> T) -> T {
-        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
+    // Runs `make` on an empty map
+    pub fn with_game<T>(game_type: GameType, make: impl FnOnce(&MapGenerator, &mut JumpContext) -> T) -> T {
+        with_context(game_type, JumpRules::for_game(game_type), MapRules::for_game(game_type), make)
+    }
+
+    fn with_context<T>(game_type: GameType, jump_rules: JumpRules, map_rules: MapRules, make: impl FnOnce(&MapGenerator, &mut JumpContext) -> T) -> T {
+        let settings = InputSettings::new(game_type, MapType::Simple, 0, 2, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let mut ctx = JumpContext {
             rng: &mut SplitMix64::new(1),
             map_il: &mut MapIL::default(),
@@ -223,14 +227,14 @@ mod tests {
     fn a_full_world_is_an_error() {
         let world = MapRules { min_unit: 0, max_unit: 3 * SEGMENT_UNIT };
         let room = SegmentDimension { w: 1, h: 4, d: 1 };
-        let result = with_context(JumpRules::cs16(), world, |generator, ctx| generator.find_segment_start_point(ctx, room));
+        let result = with_context(GameType::CS16, JumpRules::cs16(), world, |generator, ctx| generator.find_segment_start_point(ctx, room));
         assert_eq!(result, Err("the world has no space left for a 1x4x1 room".to_string()));
     }
 
     #[test]
     fn a_room_without_a_makeable_path_is_an_error() {
         let slow = JumpRules { max_speed: 20.0, ..JumpRules::cs16() };
-        let error = with_context(slow, MapRules::cs16(), |generator, ctx| {
+        let error = with_context(GameType::CS16, slow, MapRules::cs16(), |generator, ctx| {
             let room = generator.generate_segment(ctx.map_il, SegmentPoint { x: 0, y: 0, z: 0 }, WanderGenerator.room(), ctx.segment_index);
             WanderGenerator.generate_jumps(ctx, room).err()
         });

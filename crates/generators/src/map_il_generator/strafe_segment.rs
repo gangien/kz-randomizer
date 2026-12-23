@@ -3,6 +3,7 @@ use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE, WALL_THICKNESS};
 use kz_map_il::map_il::{Block, BlockType, Direction, TeleportDestination};
 use crate::jump_generators::jump_generator::JumpContext;
 use crate::segment::{start_name, IntraSegmentPoint, Segment, SegmentDimension, SegmentIndex};
+use crate::settings::GameType;
 use super::MapGenerator;
 
 pub const STRAFE_START: &str = "strafe_start";
@@ -16,8 +17,11 @@ impl MapGenerator {
         let barrier_height = 128;
         let level_height = 224;
         let first_y = 320;
-        let first_strafe = 0;
-        let strafe_step = 2;
+        let (min_strafe, strafe_step) = match self.settings.game_type {
+            GameType::CS16 => (0, 2),
+            GameType::CS2KZ => (4, 2),
+            GameType::CS2Vanilla => (0, 2),
+        };
 
         let dim = SegmentDimension{w: 1, h: 5, d: 1 };
         let starting_point = self.find_segment_start_point(ctx, dim)?;
@@ -67,7 +71,7 @@ impl MapGenerator {
                     break;
                 }
 
-                let strafe = first_strafe + (level * last + i) * strafe_step;
+                let strafe = min_strafe + (level * last + i) * strafe_step;
                 let barrier_width = block_width + strafe;
                 let text = strafe.to_string();
                 let text_length = text.len() as i32 * TEXT_BLOCK_SIDE;
@@ -98,5 +102,24 @@ impl MapGenerator {
 
     fn strafe_start_name(level: i32) -> String {
         if level == 0 { STRAFE_START.to_string() } else { format!("strafe{}_start", level + 1) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map_il_generator::tests::with_game;
+
+    #[test]
+    fn strafes_fit_the_game() {
+        for (game_type, first, last) in [(GameType::CS16, 0, 54), (GameType::CS2KZ, 4, 58), (GameType::CS2Vanilla, 0, 54)] {
+            let map_il = with_game(game_type, |generator, ctx| {
+                generator.generate_strafe_segment(ctx).unwrap();
+                ctx.map_il.clone()
+            });
+            let walls = map_il.jump_blocks.iter().filter(|block| block.block_type == BlockType::Wall);
+            let strafes: Vec<i32> = walls.map(|wall| wall.size.w - 128).collect();
+            assert_eq!(strafes, (first..=last).step_by(2).collect::<Vec<i32>>(), "{game_type:?}");
+        }
     }
 }

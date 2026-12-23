@@ -27,8 +27,6 @@ V2:
 
 TODO:
     Figure out what random procedure to use
-    use temporary directories for the build, and clean them up
-    add an enum for game type
 
     Maybe a custom     
     Asthetics:
