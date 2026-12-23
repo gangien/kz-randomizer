@@ -115,7 +115,7 @@ mod tests {
 
     use super::{build_for, generate, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
     use kz_generators::map_il_generator::MapGenerator;
-    use kz_generators::settings::{GameType, InputFlags, InputSettings, MapType, MAX_SEGMENTS, VERSION};
+    use kz_generators::settings::{GameType, InputFlags, InputSettings, Length, MapType, MAX_SEGMENTS, VERSION};
     use kz_map_il::map_il::MapIL;
     use kz_targets::build_dir::BuildDir;
     use kz_targets::compile::{Target, TargetError};
@@ -240,18 +240,24 @@ mod tests {
 
     #[test]
     fn every_kind_of_map_can_be_generated() {
-        for game_type in GameType::ALL {
-            for flags in [FEWEST_FLAGS, every_flag()] {
-                for segments in [0, 1, 2, MAX_SEGMENTS].into_iter().filter(|segments| *segments >= game_type.min_segments()) {
-                    for seed in [0, 1, 2, u64::MAX] {
-                        let request = request(game_type, segments, flags, seed);
-                        if let Err(e) = generate(&request) {
-                            panic!("{request:?}: {e}");
+        std::thread::scope(|scope| {
+            for (game_type, length) in GameType::ALL.into_iter().flat_map(|game_type| Length::ALL.map(|length| (game_type, length))) {
+                scope.spawn(move || {
+                    for flags in [FEWEST_FLAGS, every_flag()] {
+                        for segments in [0, 1, 2, MAX_SEGMENTS].into_iter().filter(|segments| *segments >= game_type.min_segments()) {
+                            for seed in [0, 1, 2, u64::MAX] {
+                                let mut request = request(game_type, segments, flags, seed);
+                                request.settings.set_length(length);
+                                request.settings_b64 = request.settings.to_base64();
+                                if let Err(e) = generate(&request) {
+                                    panic!("{request:?}: {e}");
+                                }
+                            }
                         }
                     }
-                }
+                });
             }
-        }
+        });
     }
 
     fn generate_without_version(request: &BuildRequest) -> MapIL {
@@ -263,9 +269,9 @@ mod tests {
     #[test]
     fn a_seed_keeps_giving_the_same_map() {
         let saved_maps = [
-            (GameType::CS16, 0x2c389b253b6aeca5),
-            (GameType::CS2KZ, 0xe1f46787c62c6ea9),
-            (GameType::CS2Vanilla, 0xd32998a59e8105a5),
+            (GameType::CS16, 0xed98205313528b66),
+            (GameType::CS2KZ, 0xbc008a2db565856),
+            (GameType::CS2Vanilla, 0xeed3f836efb86dfc),
         ];
         for (game_type, saved) in saved_maps {
             let map_il = generate_without_version(&request(game_type, 3, every_flag(), 1234));

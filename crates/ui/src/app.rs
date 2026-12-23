@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eframe::egui;
 use kz_randomizer_core::pipeline::{build_map, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
 use kz_randomizer_core::progress::Progress;
-use kz_randomizer_core::settings::{GameType, InputFlags, InputSettings, MapType, MAX_SEGMENTS, VERSION};
+use kz_randomizer_core::settings::{GameType, InputFlags, InputSettings, Length, MapType, VERSION};
 
 use crate::{hammer, steam};
 
@@ -84,7 +84,18 @@ impl LauncherApp {
         ui.end_row();
 
         ui.label("Segments");
-        ui.add(egui::Slider::new(&mut self.settings.segments, self.settings.game_type.min_segments().max(1)..=MAX_SEGMENTS));
+        let (fewest, most) = (self.settings.game_type.min_segments().max(1), self.settings.game_type.max_segments(self.settings.length));
+        ui.add(egui::Slider::new(&mut self.settings.segments, fewest..=most));
+        ui.end_row();
+
+        ui.label("Length");
+        ui.horizontal(|ui| {
+            for length in Length::ALL {
+                if ui.radio(self.settings.length == length, format!("{length:?}")).clicked() {
+                    self.settings.set_length(length);
+                }
+            }
+        });
         ui.end_row();
 
         ui.label("Flags");

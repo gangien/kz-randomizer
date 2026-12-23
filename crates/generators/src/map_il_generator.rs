@@ -203,7 +203,7 @@ mod tests {
     use super::*;
     use crate::jump_generators::jump_generator::JumpGenerator;
     use crate::jump_generators::wander_generator::WanderGenerator;
-    use crate::settings::{GameType, InputFlags, MapType};
+    use crate::settings::{GameType, InputFlags, Length, MapType};
 
     // Runs `make` on an empty map
     pub fn with_game<T>(game_type: GameType, make: impl FnOnce(&MapGenerator, &mut JumpContext) -> T) -> T {
@@ -235,7 +235,7 @@ mod tests {
     fn a_room_without_a_makeable_path_is_an_error() {
         let slow = JumpRules { max_speed: 20.0, ..JumpRules::cs16() };
         let error = with_context(GameType::CS16, slow, MapRules::cs16(), |generator, ctx| {
-            let room = generator.generate_segment(ctx.map_il, SegmentPoint { x: 0, y: 0, z: 0 }, WanderGenerator.room(), ctx.segment_index);
+            let room = generator.generate_segment(ctx.map_il, SegmentPoint { x: 0, y: 0, z: 0 }, WanderGenerator.room(Length::Medium), ctx.segment_index);
             WanderGenerator.generate_jumps(ctx, room).err()
         });
         assert_eq!(error, Some("WanderGenerator found no makeable path for room 3".to_string()));

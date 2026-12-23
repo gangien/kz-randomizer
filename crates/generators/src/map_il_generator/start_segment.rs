@@ -81,6 +81,7 @@ impl MapGenerator {
             format!("Seed: {}", self.seed),
             format!("Version: {}", self.version),
             format!("Segments: {}", self.settings.segments),
+            format!("Length: {:?}", self.settings.length),
             format!("Game: {:?}", self.settings.game_type),
             "Flags:".to_string(),
         ];

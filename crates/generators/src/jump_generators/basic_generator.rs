@@ -1,5 +1,6 @@
 use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType};
+use crate::settings::Length;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::rng::Rng;
 use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
@@ -18,7 +19,7 @@ const MIN_LEG: i32 = MAX_SIZE + MIN_FIT_GAP;
 pub struct BasicGenerator;
 
 impl JumpGenerator for BasicGenerator {
-    fn room(&self) -> SegmentDimension {
+    fn room(&self, _length: Length) -> SegmentDimension {
         SegmentDimension { w: 1, h: 4, d: 1 }
     }
 

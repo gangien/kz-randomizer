@@ -2,6 +2,7 @@ use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
 use kz_map_il::map_il::{Block, BlockType};
 use crate::rng::Rng;
+use crate::settings::Length;
 use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 use super::jump_physics::{air_time, direction_towards, max_gap, place, run_up_speed, snap, sweep_hits, Rect, GRID};
 
@@ -16,8 +17,6 @@ const RISE_NOISE: i32 = 16;
 const PACE_SLACK: f64 = 0.35;
 
 // The jumps with a wall in the way. Their gap and wall are easy to strafe around, but impossible to jump straight.
-const MIN_WALLS: i32 = 3;
-const MAX_WALLS: i32 = 4;
 const STRAFE_GAP: i32 = 144;
 // How far one of these jumps gets you on average
 const STRAFE_STRIDE: f64 = (STRAFE_GAP + (MIN_SIZE + MAX_SIZE) / 2) as f64;
@@ -32,8 +31,14 @@ const ATTEMPTS: usize = 1000;
 pub struct WanderGenerator;
 
 impl JumpGenerator for WanderGenerator {
-    fn room(&self) -> SegmentDimension {
-        SegmentDimension { w: 1, h: 4, d: 1 }
+    fn room(&self, length: Length) -> SegmentDimension {
+        let h = match length {
+            Length::Min => 3,
+            Length::Medium => 4,
+            Length::Long => 8,
+            Length::Max => 12,
+        };
+        SegmentDimension { w: 1, h, d: 1 }
     }
 
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String> {
@@ -93,6 +98,8 @@ struct Course<'a> {
     typical_gap: f64,
     stride: f64,
     climbs: f64,
+    min_walls: i32,
+    max_walls: i32,
 }
 
 impl<'a> Course<'a> {
@@ -132,6 +139,13 @@ impl<'a> Course<'a> {
         let stride = (MIN_SIZE + MAX_SIZE) as f64 / 2.0 + typical_gap;
         let climbs = (end.top - floor_top) as f64 / max_rise as f64;
 
+        let (min_walls, max_walls) = match seg.segment_dimension.h {
+            ..=3 => (1, 2),
+            4..=7 => (3, 4),
+            8..=11 => (5, 6),
+            _ => (7, 8),
+        };
+
         Course {
             rules,
             room,
@@ -143,11 +157,13 @@ impl<'a> Course<'a> {
             typical_gap,
             stride,
             climbs,
+            min_walls,
+            max_walls,
         }
     }
 
     fn wander(&self, rng: &mut dyn Rng) -> Option<Vec<Platform>> {
-        let walls = rng.range(MIN_WALLS, MAX_WALLS) as usize;
+        let walls = rng.range(self.min_walls, self.max_walls) as usize;
         let distance = self.start.area.gap(&self.end.area) - walls as f64 * STRAFE_STRIDE;
         let fewest_plain = self.climbs.max(distance / self.stride).max(2.0).ceil() as usize;
         let jumps = walls + fewest_plain + rng.range(0, fewest_plain as i32 / 4) as usize;
@@ -370,21 +386,21 @@ mod tests {
     use crate::rng::SplitMix64;
     use crate::settings::{GameType, InputFlags, InputSettings, MapType};
 
-    const SEEDS: u64 = 300;
+    const SEEDS: u64 = 100;
 
-    fn segment() -> Segment {
+    fn segment(length: Length) -> Segment {
         let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let start = SegmentPoint { x: -1, y: -1, z: -1 };
-        MapGenerator::new(settings, 0, String::from("123")).generate_segment(&mut MapIL::default(), start, WanderGenerator.room(), 0)
+        MapGenerator::new(settings, 0, String::from("123")).generate_segment(&mut MapIL::default(), start, WanderGenerator.room(length), 0)
     }
 
-    // Checks paths through a room with every game's rules
+    // Checks paths through rooms of every length, with every game's rules
     fn check_paths(check: impl Fn(&Segment, &Course, &[Platform]) + Sync) {
-        let room = segment();
         std::thread::scope(|scope| {
-            for (rules, paths) in PATHS.iter() {
+            for (length, rules, paths) in PATHS.iter() {
                 let check = &check;
                 scope.spawn(move || {
+                    let room = segment(*length);
                     let course = Course::new(&room, rules);
                     paths.iter().for_each(|path| check(&room, &course, path));
                 });
@@ -393,22 +409,23 @@ mod tests {
     }
 
     // Made once for all the tests, because it's the slow part
-    static PATHS: LazyLock<Vec<(JumpRules, Vec<Vec<Platform>>)>> = LazyLock::new(|| {
-        let room = segment();
-        let make_paths = |rules: &JumpRules, seeds: std::ops::Range<u64>| -> Vec<Vec<Platform>> {
-            let course = Course::new(&room, rules);
+    static PATHS: LazyLock<Vec<(Length, JumpRules, Vec<Vec<Platform>>)>> = LazyLock::new(|| {
+        let make_paths = |length: Length, rules: JumpRules, seeds: std::ops::Range<u64>| -> Vec<Vec<Platform>> {
+            let room = segment(length);
+            let course = Course::new(&room, &rules);
             seeds.map(|seed| {
                 let mut rng = SplitMix64::new(seed);
-                (0..ATTEMPTS).find_map(|_| course.wander(&mut rng)).unwrap_or_else(|| panic!("no path for seed {seed}"))
+                (0..ATTEMPTS).find_map(|_| course.wander(&mut rng)).unwrap_or_else(|| panic!("no path for {length:?}, seed {seed}"))
             }).collect()
         };
         std::thread::scope(|scope| {
             let make_paths = &make_paths;
-            let makers = [JumpRules::cs16(), JumpRules::cs2(), JumpRules::cs2kz()].map(|rules| {
-                let parts: Vec<_> = (0..SEEDS).step_by(50).map(|first| scope.spawn(move || make_paths(&rules, first..first + 50))).collect();
-                (rules, parts)
-            });
-            makers.into_iter().map(|(rules, parts)| (rules, parts.into_iter().flat_map(|part| part.join().unwrap()).collect())).collect()
+            let every_game = |length| [JumpRules::cs16(), JumpRules::cs2(), JumpRules::cs2kz()].map(|rules| (length, rules));
+            let makers: Vec<_> = Length::ALL.into_iter().flat_map(every_game).map(|(length, rules)| {
+                let parts: Vec<_> = (0..SEEDS).step_by(25).map(|first| scope.spawn(move || make_paths(length, rules, first..first + 25))).collect();
+                (length, rules, parts)
+            }).collect();
+            makers.into_iter().map(|(length, rules, parts)| (length, rules, parts.into_iter().flat_map(|part| part.join().unwrap()).collect())).collect()
         })
     });
 
@@ -457,7 +474,7 @@ mod tests {
                 }
             }
 
-            for walled in walled_jumps(path) {
+            for walled in walled_jumps(course, path) {
                 let wall = path[walled].wall.unwrap().area;
                 for i in (1..path.len()).filter(|&i| i != walled) {
                     let mut lines = straight_lines(path[i - 1].area, path[i].area);
@@ -481,7 +498,7 @@ mod tests {
             let rules = course.rules;
             // The player can stand with half their width over the edge
             let half = rules.player_width / 2;
-            for walled in walled_jumps(path) {
+            for walled in walled_jumps(course, path) {
                 let (from, to) = (&path[walled - 1], &path[walled]);
                 let mut lines = straight_lines(from.area.grown(half), to.area.grown(half));
                 assert!(lines.all(|line| hits(line, half as f64, &to.wall.unwrap().area)), "jump {walled} can be made in a straight line");
@@ -501,7 +518,7 @@ mod tests {
             for (i, jump) in path.windows(2).enumerate() {
                 assert!(plain_jump_lands(&vanilla, &jump[0], &jump[1], i == 0), "jump {i}");
             }
-            for walled in walled_jumps(path) {
+            for walled in walled_jumps(course, path) {
                 assert!(turning_jump_lands(&vanilla, &path[walled - 1], &path[walled]), "the wall of jump {walled}");
             }
         });
@@ -513,7 +530,7 @@ mod tests {
             let rules = course.rules;
             let (left, right) = (seg.origin.x + WALL_THICKNESS, seg.origin.x + seg.size.w - WALL_THICKNESS);
             let duck_jump = rules.jump_height() + rules.duck_jump_bonus() as f64;
-            for walled in walled_jumps(path) {
+            for walled in walled_jumps(course, path) {
                 assert!((2..path.len() - 2).contains(&walled));
 
                 // Along the side of the room, over the top or along the floor
@@ -537,8 +554,8 @@ mod tests {
 
     #[test]
     fn the_walls_are_in_the_map() {
-        let seg = segment();
-        for jump_rules in [JumpRules::cs16(), JumpRules::cs2(), JumpRules::cs2kz()] {
+        for (length, jump_rules) in Length::ALL.into_iter().flat_map(|length| [JumpRules::cs16(), JumpRules::cs2(), JumpRules::cs2kz()].map(|rules| (length, rules))) {
+            let seg = segment(length);
             let mut map_il = MapIL::default();
             let mut ctx = JumpContext {
                 rng: &mut SplitMix64::new(1),
@@ -552,7 +569,8 @@ mod tests {
 
             let is_wall = |block: &Block| block.block_type == BlockType::Wall;
             let walls: Vec<usize> = (0..map_il.jump_blocks.len()).filter(|&i| is_wall(&map_il.jump_blocks[i])).collect();
-            assert!((MIN_WALLS..=MAX_WALLS).contains(&(walls.len() as i32)));
+            let course = Course::new(&seg, &jump_rules);
+            assert!((course.min_walls..=course.max_walls).contains(&(walls.len() as i32)));
             for at in walls {
                 let (from, to, wall) = (&map_il.jump_blocks[at - 2], &map_il.jump_blocks[at - 1], &map_il.jump_blocks[at]);
                 assert!(from.origin.y + from.size.h < wall.origin.y && wall.origin.y + wall.size.h < to.origin.y);
@@ -562,9 +580,9 @@ mod tests {
         }
     }
 
-    fn walled_jumps(path: &[Platform]) -> Vec<usize> {
+    fn walled_jumps(course: &Course, path: &[Platform]) -> Vec<usize> {
         let walled: Vec<usize> = (0..path.len()).filter(|&i| path[i].wall.is_some()).collect();
-        assert!((MIN_WALLS..=MAX_WALLS).contains(&(walled.len() as i32)), "a room has {} walls", walled.len());
+        assert!((course.min_walls..=course.max_walls).contains(&(walled.len() as i32)), "a room has {} walls", walled.len());
         assert!(walled.windows(2).all(|pair| pair[1] > pair[0] + 1), "two walls in a row");
         walled
     }

@@ -35,6 +35,11 @@ impl GameType {
     pub fn min_segments(self) -> u8 {
         if self == GameType::CS2KZ { 2 } else { 0 }
     }
+
+    // CS 1.6 can't load a map with more than 64 blocks of lightmaps (AllocBlock in the log of the compiler)
+    pub fn max_segments(self, length: Length) -> u8 {
+        if self == GameType::CS16 && length == Length::Max { 18 } else { MAX_SEGMENTS }
+    }
 }
 
 impl TryFrom<u8> for GameType {
@@ -45,6 +50,34 @@ impl TryFrom<u8> for GameType {
             0 => Ok(GameType::CS16),
             1 => Ok(GameType::CS2KZ),
             2 => Ok(GameType::CS2Vanilla),
+            other => Err(other),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Length {
+    Min = 0,
+    #[default]
+    Medium = 1,
+    Long = 2,
+    Max = 3,
+}
+
+impl Length {
+    pub const ALL: [Length; 4] = [Length::Min, Length::Medium, Length::Long, Length::Max];
+}
+
+impl TryFrom<u8> for Length {
+    type Error = u8;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0 => Ok(Length::Min),
+            1 => Ok(Length::Medium),
+            2 => Ok(Length::Long),
+            3 => Ok(Length::Max),
             other => Err(other),
         }
     }
@@ -105,6 +138,7 @@ pub struct InputSettings {
     pub minor: u8,
     pub revision: u8,
     pub build: u8,
+    pub length: Length,
 }
 
 impl InputSettings {
@@ -119,6 +153,7 @@ impl InputSettings {
             minor: VER_MINOR,
             revision: VER_REVISION,
             build: VER_BUILD,
+            length: Length::default(),
         }.validate()
     }
 
@@ -143,12 +178,17 @@ impl InputSettings {
     // Also changes what the new game can't have
     pub fn set_game_type(&mut self, game_type: GameType) {
         self.game_type = game_type;
-        self.segments = self.segments.max(game_type.min_segments());
+        self.segments = self.segments.clamp(game_type.min_segments(), game_type.max_segments(self.length));
         for flag in InputFlags::ALL {
             if !flag.is_for(game_type) {
                 self.set_flag(flag, false);
             }
         }
+    }
+
+    pub fn set_length(&mut self, length: Length) {
+        self.length = length;
+        self.segments = self.segments.min(self.game_type.max_segments(length));
     }
 
     pub fn from_base64(text: &str) -> Result<Self, String> {
@@ -171,6 +211,11 @@ impl InputSettings {
         }
 
         let game_type = GameType::try_from(read_u8(7)).map_err(|v| format!("unknown game type {v}"))?;
+        // Strings from before 0.1.3 end here
+        let length = match b.get(12) {
+            Some(&v) => Length::try_from(v).map_err(|v| format!("unknown length {v}"))?,
+            None => Length::default(),
+        };
         let ret = Self {
             magic: std::array::from_fn(|i| b[i] as char),
             flags: read_u32(2),
@@ -180,6 +225,7 @@ impl InputSettings {
             minor: read_u8(9),
             revision: read_u8(10),
             build: read_u8(11),
+            length,
         };
         ret.validate()
     }
@@ -192,8 +238,9 @@ impl InputSettings {
             }
         }
 
-        if ret.segments > MAX_SEGMENTS {
-            return Err(format!("too many segments: {}, the most is {MAX_SEGMENTS}", ret.segments));
+        let most = ret.game_type.max_segments(ret.length);
+        if ret.segments > most {
+            return Err(format!("too many segments: {}, a {:?} map with length {:?} can have at most {most}", ret.segments, ret.game_type, ret.length));
         }
 
         let fewest = ret.game_type.min_segments();
@@ -218,6 +265,7 @@ impl InputSettings {
         b.extend_from_slice(&self.minor.to_le_bytes());
         b.extend_from_slice(&self.revision.to_le_bytes());
         b.extend_from_slice(&self.build.to_le_bytes());
+        b.push(self.length as u8);
         b
     }
 
@@ -233,11 +281,30 @@ mod tests {
     #[test]
     fn new_settings_survive_base64() {
         let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
-        assert_eq!(InputSettings { major: 1, minor: 2, revision: 3, build: 0, ..settings }.to_base64(), "R0EEAAAAAQABAgMA");
+        assert_eq!(InputSettings { major: 1, minor: 2, revision: 3, build: 0, ..settings }.to_base64(), "R0EEAAAAAQABAgMAAQ");
 
         let settings = InputSettings::new(GameType::CS2KZ, MapType::Mixed, 7, 5, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let copy = InputSettings::from_base64(&settings.to_base64()).unwrap();
         assert_eq!(format!("{settings:?}"), format!("{copy:?}"));
+    }
+
+    #[test]
+    fn every_length_survives_base64() {
+        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
+        for length in Length::ALL {
+            let settings = InputSettings { length, ..settings };
+            assert_eq!(InputSettings::from_base64(&settings.to_base64()), Ok(settings));
+        }
+
+        let mut bytes = settings.to_bytes();
+        bytes[12] = 4;
+        assert_eq!(InputSettings::from_bytes(&bytes), Err("unknown length 4".to_string()));
+    }
+
+    #[test]
+    fn strings_without_a_length_still_work() {
+        let settings = InputSettings::from_base64("R0EEAAAAAQABAgMA").unwrap();
+        assert_eq!((settings.segments, settings.revision, settings.length), (1, 3, Length::Medium));
     }
 
     #[test]
@@ -278,6 +345,27 @@ mod tests {
         assert_eq!(with(GameType::CS2KZ, 1), Err("too few segments: 1, a CS2KZ map needs at least 2".to_string()));
         assert!(with(GameType::CS2KZ, 2).is_ok());
         assert!(with(GameType::CS16, 1).is_ok() && with(GameType::CS2Vanilla, 1).is_ok());
+    }
+
+    #[test]
+    fn the_longest_cs16_maps_have_fewer_segments() {
+        let flags = 1 << InputFlags::EmbedTextures as u32;
+        let mut settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, MAX_SEGMENTS, flags).unwrap();
+        settings.set_length(Length::Long);
+        assert_eq!(settings.segments, MAX_SEGMENTS);
+
+        let too_long = InputSettings { length: Length::Max, ..settings };
+        let error = "too many segments: 25, a CS16 map with length Max can have at most 18".to_string();
+        assert_eq!(InputSettings::from_base64(&too_long.to_base64()), Err(error));
+
+        settings.set_length(Length::Max);
+        assert_eq!(settings.segments, 18);
+        assert_eq!(InputSettings::from_base64(&settings.to_base64()), Ok(settings));
+
+        let mut settings = InputSettings { game_type: GameType::CS2KZ, ..too_long };
+        assert_eq!(InputSettings::from_base64(&settings.to_base64()), Ok(settings));
+        settings.set_game_type(GameType::CS16);
+        assert_eq!(settings.segments, 18);
     }
 
     #[test]

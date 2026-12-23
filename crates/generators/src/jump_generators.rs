@@ -30,7 +30,7 @@ mod tests {
     use crate::map_il_generator::MapGenerator;
     use crate::rng::SplitMix64;
     use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension, SegmentPoint};
-    use crate::settings::{InputFlags, InputSettings, MapType};
+    use crate::settings::{InputFlags, InputSettings, Length, MapType};
 
     // A generator with a room width to recognise it by
     struct Fake {
@@ -43,7 +43,7 @@ mod tests {
             self.game_types
         }
 
-        fn room(&self) -> SegmentDimension {
+        fn room(&self, _length: Length) -> SegmentDimension {
             SegmentDimension { w: self.width, h: 1, d: 1 }
         }
 
@@ -74,7 +74,7 @@ mod tests {
         let only_cs16 = Fake { width: 2, game_types: &[GameType::CS16] };
         let widths = |game_type| -> Vec<i32> {
             let mut rng = SplitMix64::new(1);
-            let mut widths: Vec<i32> = (0..100).map(|_| pick(&[&anywhere, &only_cs16], game_type, &mut rng).unwrap().room().w).collect();
+            let mut widths: Vec<i32> = (0..100).map(|_| pick(&[&anywhere, &only_cs16], game_type, &mut rng).unwrap().room(Length::Medium).w).collect();
             widths.sort();
             widths.dedup();
             widths
@@ -98,11 +98,11 @@ mod tests {
     fn every_exit_is_on_solid_ground() {
         for generator in ALL {
             for game_type in generator.game_types() {
-                for seed in 0..50 {
+                for (seed, length) in (0..50).flat_map(|seed| Length::ALL.map(|length| (seed, length))) {
                     let settings = InputSettings::new(*game_type, MapType::Simple, 0, 2, 1 << InputFlags::EmbedTextures as u32).unwrap();
                     let mut map_il = MapIL::default();
                     let segment = MapGenerator::new(settings, seed, String::new())
-                        .generate_segment(&mut map_il, SegmentPoint { x: 0, y: 0, z: 0 }, generator.room(), 0);
+                        .generate_segment(&mut map_il, SegmentPoint { x: 0, y: 0, z: 0 }, generator.room(length), 0);
                     let jump_rules = JumpRules::for_game(*game_type);
                     let mut ctx = JumpContext {
                         rng: &mut SplitMix64::new(seed),
@@ -119,7 +119,7 @@ mod tests {
                         (block.origin.x..top.x).contains(&exit.x) && (block.origin.y..top.y).contains(&exit.y)
                             && (0..=jump_rules.step_height).contains(&(exit.z - top.z))
                     };
-                    assert!(map_il.blocks.iter().chain(&map_il.jump_blocks).any(holds_it), "{game_type:?}, seed {seed}: nothing is under {exit:?}");
+                    assert!(map_il.blocks.iter().chain(&map_il.jump_blocks).any(holds_it), "{game_type:?}, {length:?}, seed {seed}: nothing is under {exit:?}");
                 }
             }
         }

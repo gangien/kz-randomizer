@@ -3,7 +3,7 @@ use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE};
 use kz_map_il::map_il::{Block, BlockType, Direction, MapIL, TeleportTrigger, TextBlock};
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::rng::Rng;
-use crate::settings::GameType;
+use crate::settings::{GameType, Length};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct JumpRules {
@@ -168,7 +168,7 @@ pub trait JumpGenerator {
     }
 
     // The size of the room it needs
-    fn room(&self) -> SegmentDimension;
+    fn room(&self, length: Length) -> SegmentDimension;
 
     // Fills the room, and returns where the teleporter to the next one goes
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String>;
