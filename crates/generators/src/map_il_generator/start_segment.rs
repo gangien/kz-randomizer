@@ -3,7 +3,7 @@ use kz_map_il::geometry::{Dimension, WALL_THICKNESS};
 use kz_map_il::map_il::{Block, BlockType, Direction, SpawnPoint, TeleportDestination};
 use crate::jump_generators::jump_generator::JumpContext;
 use crate::segment::{start_name, IntraSegmentPoint, Segment, SegmentDimension, SegmentIndex, SegmentPoint, SEGMENT_UNIT};
-use crate::settings::{GameType, InputFlags};
+use crate::settings::InputFlags;
 use super::ladder_segment::LADDER_START;
 use super::long_jump_segment::LJ_START;
 use super::strafe_segment::STRAFE_START;
@@ -35,14 +35,12 @@ impl MapGenerator {
         self.generate_starting_text(ctx, segment);
         if self.settings.has_flag(InputFlags::Timer) {
             ctx.map_il.timer_start = Some(IntraSegmentPoint{x: 168, y: 440, z: 24}.convert(segment));
-            if self.settings.game_type == GameType::CS16 {
-                ctx.map_il.jump_blocks.push(Block {
-                    block_type: BlockType::Wall,
-                    origin: IntraSegmentPoint{x: 152, y: 440, z: 0}.convert(segment),
-                    size: Dimension{w: WALL_THICKNESS, h: WALL_THICKNESS / 2, d: WALL_THICKNESS * 2},
-                    group_id: segment_index.to_string(),
-                });
-            }
+            ctx.map_il.jump_blocks.push(Block {
+                block_type: BlockType::Wall,
+                origin: IntraSegmentPoint{x: 152, y: 440, z: 0}.convert(segment),
+                size: Dimension{w: WALL_THICKNESS, h: WALL_THICKNESS / 2, d: WALL_THICKNESS * 2},
+                group_id: segment_index.to_string(),
+            });
         }
         ctx.map_il.teleport_destination.push(TeleportDestination{ name: start_name(segment_index), origin: segment.player_start});
         ctx.add_teleporter(segment, IntraSegmentPoint{x: 224, y: 480, z: 0}, self.next_start_name(segment_index), "Start".to_string());

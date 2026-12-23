@@ -3,7 +3,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
-use kz_randomizer_core::pipeline::{build_map, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
+use kz_randomizer_core::pipeline::{build_map, is_valid_map_name, launch_cs2, load_command, BuildError, BuildRequest, Built};
 use kz_randomizer_core::progress::Progress;
 use kz_randomizer_core::settings::{GameType, InputFlags, InputSettings, Length, MapType, MIN_JUMP_SEGMENTS, VERSION};
 
@@ -28,6 +28,7 @@ pub struct LauncherApp {
     debug: bool,
     map_name: String,
     status: Status,
+    launch_error: Option<String>,
     logo: egui::TextureHandle,
 }
 
@@ -43,6 +44,7 @@ impl LauncherApp {
             debug: false,
             map_name: "out".to_string(),
             status: Status::Idle,
+            launch_error: None,
             logo: ctx.load_texture("logo", logo, egui::TextureOptions::LINEAR),
         }
     }
@@ -56,6 +58,7 @@ impl LauncherApp {
             let _ = sender.send(Message::Finished(result));
         });
         self.status = Status::Building { receiver, progress: None };
+        self.launch_error = None;
     }
 
     fn read_inputs(&self) -> Result<BuildRequest, String> {
@@ -101,9 +104,13 @@ impl LauncherApp {
         ui.label("Flags");
         ui.vertical(|ui| {
             let game_type = self.settings.game_type;
-            for flag in InputFlags::ALL.into_iter().filter(|flag| flag.is_for(game_type)) {
+            for flag in InputFlags::ALL {
                 let mut on = self.settings.has_flag(flag);
-                if ui.checkbox(&mut on, flag_name(flag)).changed() {
+                let mut checkbox = ui.checkbox(&mut on, flag_name(flag));
+                if flag == InputFlags::Timer && game_type == GameType::CS2KZ {
+                    checkbox = checkbox.on_hover_text("For playing without the CS2KZ plugin, which has its own timer");
+                }
+                if checkbox.changed() {
                     self.settings.set_flag(flag, on);
                 }
             }
@@ -170,9 +177,9 @@ impl LauncherApp {
         ui.horizontal(|ui| {
             let clicked = steam::build_button(ui, request.is_ok()).clicked();
             ui.add_space(8.0);
+            self.launch_button(ui);
             match request {
                 Ok(request) => {
-                    self.show_status(ui);
                     if clicked {
                         self.start_build(request);
                     }
@@ -182,6 +189,19 @@ impl LauncherApp {
                 }
             }
         });
+        self.show_status(ui);
+    }
+
+    // Only for CS2 maps, once they're built
+    fn launch_button(&mut self, ui: &mut egui::Ui) {
+        let Status::Done(built) = &self.status else { return };
+        if built.game_type == GameType::CS16 {
+            return;
+        }
+        if steam::launch_button(ui).on_hover_text("Starts CS2 on this map with -insecure, so without VAC. Restart the game before you play online.").clicked() {
+            self.launch_error = launch_cs2(&built.installed).err();
+        }
+        ui.add_space(8.0);
     }
 
     fn show_status(&self, ui: &mut egui::Ui) {
@@ -193,6 +213,9 @@ impl LauncherApp {
                     text += &format!("\nThe files of this build are kept for a day, in {}", files.display());
                 }
                 ui.add(egui::Label::new(text).wrap());
+                if let Some(e) = &self.launch_error {
+                    ui.add(egui::Label::new(egui::RichText::new(format!("could not launch the game: {e}")).color(ui.visuals().error_fg_color)).wrap());
+                }
             }
             Status::Failed(message) => {
                 ui.add(egui::Label::new(egui::RichText::new(message).color(ui.visuals().error_fg_color)).wrap());

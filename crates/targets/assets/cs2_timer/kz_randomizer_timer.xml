@@ -1,0 +1,11 @@
+<root>
+	<styles>
+		<include src="file://{resources}/styles/custom_game/kz_randomizer_timer.css" />
+	</styles>
+
+	<Panel class="Root" hittest="false">
+		<Panel id="timer" class="Hidden" hittest="false">
+			<Label id="time" text="{s:time}" hittest="false" />
+		</Panel>
+	</Panel>
+</root>

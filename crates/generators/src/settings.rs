@@ -93,12 +93,6 @@ impl InputFlags {
         InputFlags::MatchBuild, InputFlags::StrafeRoom, InputFlags::LadderRoom,
     ];
 }
-impl InputFlags {
-    // The timer is only for CS 1.6. CS2 KZ maps always have their own.
-    pub fn is_for(self, game_type: GameType) -> bool {
-        self != InputFlags::Timer || game_type == GameType::CS16
-    }
-}
 impl From<InputFlags> for u32 {
     fn from(f: InputFlags) -> u32 {
         f as u32
@@ -177,11 +171,6 @@ impl InputSettings {
     pub fn set_game_type(&mut self, game_type: GameType) {
         self.game_type = game_type;
         self.jump_segments = self.jump_segments.min(game_type.max_jump_segments(self.length));
-        for flag in InputFlags::ALL {
-            if !flag.is_for(game_type) {
-                self.set_flag(flag, false);
-            }
-        }
     }
 
     pub fn set_length(&mut self, length: Length) {
@@ -375,8 +364,7 @@ mod tests {
 
         settings.set_game_type(GameType::CS2KZ);
         assert_eq!((settings.game_type, settings.jump_segments), (GameType::CS2KZ, 1));
-        let on: Vec<InputFlags> = InputFlags::ALL.into_iter().filter(|flag| settings.has_flag(*flag)).collect();
-        assert_eq!(on, [InputFlags::LJRoom, InputFlags::EmbedTextures]);
+        assert_eq!(settings.flags, flags);
         assert!(InputSettings::from_base64(&settings.to_base64()).is_ok());
 
         settings.jump_segments = 9;

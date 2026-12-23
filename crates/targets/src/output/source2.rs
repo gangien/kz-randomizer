@@ -13,12 +13,19 @@ const JUMP_MATERIAL: &str = "materials/dev/dev_measuregeneric01.vmat";
 const SKYBOX_MATERIAL: &str = "materials/tools/toolsskybox.vmat";
 const TRIGGER_MATERIAL: &str = "materials/tools/toolstrigger.vmat";
 const LADDER_MATERIAL: &str = "materials/tools/toolsinvisibleladder.vmat";
+// The game doesn't draw toolsblack
+const TEXT_BACKGROUND_MATERIAL: &str = "materials/models/solids/black_unlit.vmat";
 const SKY: &str = "materials/skybox/sky_de_dust2.vmat";
 
 const WHITE: &str = "255 255 255 255";
 const JUMP_TINT: &str = "255 160 60 255";
 const START_TINT: &str = "60 220 90 255";
 const END_TINT: &str = "230 60 60 255";
+
+// Don't move, and use activates
+const BUTTON_FLAGS: &str = "1025";
+const TEXT_BACKGROUND_THICKNESS: i32 = 1;
+const BUTTON_SIZE: Dimension = Dimension { w: 32, h: 4, d: 32 };
 
 const CEILING_NITS: &str = "12";
 
@@ -162,11 +169,15 @@ impl<W: Write> Dmx<W> {
     }
 
     fn entity(&mut self, class: &str, origin: [f64; 3], angles: &str, properties: &[(&str, String)], mesh: Option<&Block>) -> io::Result<()> {
+        self.entity_of(class, origin, angles, properties, mesh.map(|block| (block, material(block))))
+    }
+
+    fn entity_of(&mut self, class: &str, origin: [f64; 3], angles: &str, properties: &[(&str, String)], mesh: Option<(&Block, &str)>) -> io::Result<()> {
         self.open_item("CMapEntity")?;
         self.node_ids()?;
         self.open_items("children")?;
-        if let Some(block) = mesh {
-            self.mesh(block, false)?;
+        if let Some((block, material)) = mesh {
+            self.mesh_of(block, material, false)?;
         }
         self.close_items()?;
         self.variables()?;
@@ -204,6 +215,10 @@ impl<W: Write> Dmx<W> {
     }
 
     fn mesh(&mut self, block: &Block, shadows: bool) -> io::Result<()> {
+        self.mesh_of(block, material(block), shadows)
+    }
+
+    fn mesh_of(&mut self, block: &Block, material: &str, shadows: bool) -> io::Result<()> {
         let middle = center(block.origin, block.size);
         let size = [block.size.w as f64, block.size.h as f64, block.size.d as f64];
         let corner = |i: usize| [CORNERS[i][0] * size[0], CORNERS[i][1] * size[1], CORNERS[i][2] * size[2]];
@@ -225,7 +240,7 @@ impl<W: Write> Dmx<W> {
         self.list("edgeVertexDataIndices", "int_array", 0..24)?;
         self.list("faceEdgeIndices", "int_array", FACE_HALF_EDGES)?;
         self.list("faceDataIndices", "int_array", 0..6)?;
-        self.list("materials", "string_array", [material(block)])?;
+        self.list("materials", "string_array", [material])?;
 
         self.open_streams("vertexData", 8)?;
         self.stream("position", 3, "vector3_array", (0..8).map(|i| vector(corner(i))))?;
@@ -318,6 +333,38 @@ fn write_timer_zone(dmx: &mut Dmx<impl Write>, zone: &Block, name: &str, pad_typ
     dmx.entity("func_brush", center(pad.origin, pad.size), "0 0 0", &[("Solidity", "1".into())], Some(&pad))
 }
 
+pub fn has_timer(map_il: &MapIL) -> bool {
+    map_il.timer_start.is_some() && map_il.timer_end.is_some()
+}
+
+// Presses of these buttons go to the script, which shows the time on the HUD
+fn write_timer(dmx: &mut Dmx<impl Write>, start: Point, stop: Point) -> io::Result<()> {
+    for (name, point, block_type) in [("kz_timer_start", start, BlockType::StartPad), ("kz_timer_stop", stop, BlockType::EndPad)] {
+        let button = Block {
+            block_type,
+            origin: point - Point { x: BUTTON_SIZE.w / 2, y: BUTTON_SIZE.h, z: 0 },
+            size: BUTTON_SIZE,
+            group_id: String::new(),
+        };
+        dmx.entity("func_button", center(button.origin, button.size), "0 0 0", &[
+            ("targetname", name.into()),
+            ("spawnflags", BUTTON_FLAGS.into()),
+            ("wait", "0.25".into()),
+            ("use_sound", "Buttons.snd9".into()),
+            ("rendercolor", tint(&button).into()),
+        ], Some(&button))?;
+    }
+    let origin = [start.x as f64, start.y as f64, start.z as f64];
+    dmx.entity("custom_hud_layout", origin, "0 0 0", &[
+        ("targetname", "kz_timer_layout".into()),
+        ("layout", "panorama/layout/custom_game/kz_randomizer_timer.vxml".into()),
+    ], None)?;
+    dmx.entity("point_script", origin, "0 0 0", &[
+        ("targetname", "kz_timer_script".into()),
+        ("cs_script", "maps/scripts/kz_randomizer_timer.vjs".into()),
+    ], None)
+}
+
 fn write_teleport_destination(dmx: &mut Dmx<impl Write>, destination: &TeleportDestination) -> io::Result<()> {
     let origin = [destination.origin.x as f64, destination.origin.y as f64, destination.origin.z as f64];
     dmx.entity("info_teleport_destination", origin, "0 90 0", &[("targetname", destination.name.clone())], None)
@@ -337,13 +384,15 @@ fn reading_direction(face: Direction) -> Option<(Point, i32)> {
 fn write_text(dmx: &mut Dmx<impl Write>, first: &TextBlock, face: Direction, message: &str) -> io::Result<()> {
     let Some((right, yaw)) = reading_direction(face) else { return Ok(()) };
     let half = first.size.w as f64 / 2.0;
-    // One sided text goes against the wall behind it. Text you can walk around stays a box.
-    let out = if first.directions.len() == 1 { 1.0 - half } else { half };
+    // Just in front of its background
+    let one_sided = first.directions.len() == 1;
+    let out = if one_sided { TEXT_BACKGROUND_THICKNESS as f64 - half } else { half } + 0.25;
+    let left = if one_sided { half } else { 0.0 };
     let middle = center(first.origin, first.size);
     let right = [right.x as f64, right.y as f64];
     let origin = [
-        middle[0] - right[0] * half + right[1] * out,
-        middle[1] - right[1] * half - right[0] * out,
+        middle[0] - right[0] * left + right[1] * out,
+        middle[1] - right[1] * left - right[0] * out,
         middle[2],
     ];
     dmx.entity("point_worldtext", origin, &format!("0 {yaw} 90"), &[
@@ -354,11 +403,35 @@ fn write_text(dmx: &mut Dmx<impl Write>, first: &TextBlock, face: Direction, mes
         ("world_units_per_pixel", "0.25".into()),
         ("font_size", (first.size.d * 4).to_string()),
         ("font_name", "Arial Black".into()),
-        ("justify_horizontal", "0".into()),
+        ("justify_horizontal", if one_sided { "0" } else { "1" }.into()),
         ("justify_vertical", "1".into()),
         ("reorient_mode", "0".into()),
         ("depth_render_offset", "0.125".into()),
     ], None)
+}
+
+// Players can walk through it, like the text in CS 1.6
+fn write_text_background(dmx: &mut Dmx<impl Write>, first: &TextBlock, last: &TextBlock) -> io::Result<()> {
+    let (a, b) = (first.origin, last.origin);
+    let mut origin = Point { x: a.x.min(b.x), y: a.y.min(b.y), z: a.z.min(b.z) };
+    let mut size = Dimension {
+        w: (a.x - b.x).abs() + first.size.w,
+        h: (a.y - b.y).abs() + first.size.h,
+        d: (a.z - b.z).abs() + first.size.d,
+    };
+    // One sided text goes against the wall behind it. Text you can walk around stays a box.
+    if first.directions.len() == 1 {
+        let thickness = TEXT_BACKGROUND_THICKNESS;
+        match first.directions.iter().next() {
+            Some(Direction::North) => size.h = thickness,
+            Some(Direction::East) => size.w = thickness,
+            Some(Direction::South) => (origin.y, size.h) = (origin.y + size.h - thickness, thickness),
+            Some(Direction::West) => (origin.x, size.w) = (origin.x + size.w - thickness, thickness),
+            _ => return Ok(()),
+        }
+    }
+    let block = Block { block_type: BlockType::Structure, origin, size, group_id: first.group_id.clone() };
+    dmx.entity_of("func_brush", center(origin, size), "0 0 0", &[("Solidity", "1".into())], Some((&block, TEXT_BACKGROUND_MATERIAL)))
 }
 
 struct Room {
@@ -380,6 +453,9 @@ pub fn write_vmap(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
     let mut materials = vec![FLOOR_MATERIAL, WALL_MATERIAL, JUMP_MATERIAL, SKYBOX_MATERIAL, TRIGGER_MATERIAL, SKY];
     if !map_il.ladders.is_empty() {
         materials.push(LADDER_MATERIAL);
+    }
+    if !map_il.text_blocks.is_empty() {
+        materials.push(TEXT_BACKGROUND_MATERIAL);
     }
     dmx.list("map_asset_references", "string_array", materials)?;
     dmx.close()?;
@@ -474,6 +550,9 @@ fn write_world(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
     if let Some(zone) = &map_il.end_zone {
         write_timer_zone(dmx, zone, "timer_endzone", BlockType::EndPad)?;
     }
+    if let (Some(start), Some(stop)) = (map_il.timer_start, map_il.timer_end) {
+        write_timer(dmx, start, stop)?;
+    }
     write_texts(dmx, map_il)?;
     write_lights(dmx, map_il)
 }
@@ -483,9 +562,9 @@ fn write_texts(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
     let mut blocks = map_il.text_blocks.iter().peekable();
     while let Some(first) = blocks.next() {
         let mut message = first.character.to_string();
+        let mut last = first;
         let only_face = first.directions.iter().next().filter(|_| first.directions.len() == 1);
         if let Some((right, _)) = only_face.and_then(|face| reading_direction(*face)) {
-            let mut last = first;
             while let Some(next) = blocks.next_if(|next| {
                 let step = last.size.w;
                 next.directions == last.directions
@@ -495,6 +574,7 @@ fn write_texts(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
                 last = next;
             }
         }
+        write_text_background(dmx, first, last)?;
         for face in [Direction::North, Direction::East, Direction::South, Direction::West] {
             if first.directions.contains(&face) {
                 write_text(dmx, first, face, &message)?;

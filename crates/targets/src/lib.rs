@@ -3,3 +3,4 @@ pub mod compile;
 pub mod config;
 pub mod output;
 pub mod progress;
+pub mod vpk;

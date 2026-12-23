@@ -274,6 +274,18 @@ mod tests {
     }
 
     #[test]
+    fn every_game_can_have_a_timer() {
+        let fewest = 1 << InputFlags::EmbedTextures as u32;
+        for (game_type, on) in GameType::ALL.into_iter().flat_map(|game_type| [(game_type, false), (game_type, true)]) {
+            let flags = if on { fewest | 1 << InputFlags::Timer as u32 } else { fewest };
+            let settings = InputSettings::new(game_type, MapType::Simple, 0, 1, flags).unwrap();
+            let map_il = MapGenerator::new(settings, 1, settings.to_base64()).generate_map().unwrap();
+            let has_timer = [map_il.timer_start, map_il.timer_end, map_il.timer_clock].map(|point| point.is_some());
+            assert_eq!(has_timer, [on; 3], "{game_type:?}");
+        }
+    }
+
+    #[test]
     fn only_cs2kz_maps_have_timer_zones() {
         for game_type in GameType::ALL {
             let map_il = map_for(game_type, Length::Medium, 1);

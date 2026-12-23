@@ -1,0 +1,27 @@
+.Root {
+    width: 100%;
+    height: 100%;
+}
+
+#timer {
+    horizontal-align: center;
+    vertical-align: bottom;
+    margin-bottom: 160px;
+    padding: 6px 18px;
+    border-radius: 4px;
+    background-color: #000000aa;
+
+    &.Hidden {
+        visibility: collapse;
+    }
+}
+
+#time {
+    font-size: 32px;
+    font-weight: bold;
+    color: white;
+}
+
+.Finished #time {
+    color: #79e06b;
+}

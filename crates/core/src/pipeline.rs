@@ -22,6 +22,7 @@ pub struct BuildRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Built {
+    pub game_type: GameType,
     pub installed: PathBuf,
     // Where the files of a debug build are
     pub files: Option<PathBuf>,
@@ -90,7 +91,7 @@ fn build_for(target: &dyn Target, request: &BuildRequest, mut on_progress: impl 
 
     on_progress(Progress::Copying);
     let installed = target.install(&compiled, map_name).map_err(|e| BuildError::Install(keep_files(&mut build_dir, e)))?;
-    Ok(Built { installed, files: request.debug.then(|| build_dir.source().to_path_buf()) })
+    Ok(Built { game_type: request.settings.game_type, installed, files: request.debug.then(|| build_dir.source().to_path_buf()) })
 }
 
 fn keep_files(build_dir: &mut BuildDir, error: TargetError) -> TargetError {
@@ -99,7 +100,17 @@ fn keep_files(build_dir: &mut BuildDir, error: TargetError) -> TargetError {
 }
 
 pub fn load_command(installed: &Path) -> String {
-    format!("map {}", installed.file_stem().unwrap_or_default().display())
+    format!("map {}", loaded_name(installed))
+}
+
+// The name that the game knows an installed map by
+fn loaded_name(installed: &Path) -> String {
+    installed.file_stem().unwrap_or_default().display().to_string()
+}
+
+pub fn launch_cs2(installed: &Path) -> Result<(), String> {
+    load_env()?;
+    Source2::from_env()?.launch(&loaded_name(installed)).map_err(|e| e.to_string())
 }
 
 pub fn is_valid_map_name(name: &str) -> bool {
@@ -199,7 +210,7 @@ mod tests {
     fn a_build_does_every_step_and_returns_the_installed_map() {
         let target = fake_target("nothing");
         let (result, progress) = build_with(&target, false);
-        assert_eq!(result.unwrap(), Built { installed: Path::new("installed").join("compiled").join("test"), files: None });
+        assert_eq!(result.unwrap(), Built { game_type: GameType::CS16, installed: Path::new("installed").join("compiled").join("test"), files: None });
         assert_eq!(*target.steps.borrow(), ["check", "write", "compile", "install"]);
         assert_eq!(progress, [Progress::Generating, Progress::Compiling("tool"), Progress::Copying]);
         assert_eq!(fs::read_dir(&target.dir).unwrap().count(), 0, "the build should clean up");
@@ -269,9 +280,9 @@ mod tests {
     #[test]
     fn a_seed_keeps_giving_the_same_map() {
         let saved_maps = [
-            (GameType::CS16, 0x16d7d9b293a0669b),
-            (GameType::CS2KZ, 0xb2381406f5662891),
-            (GameType::CS2Vanilla, 0x43f20f331ced4390),
+            (GameType::CS16, 0xda843ff971db0901),
+            (GameType::CS2KZ, 0xdd6c31fb343f9031),
+            (GameType::CS2Vanilla, 0x4df0523c5a4f5a02),
         ];
         for (game_type, saved) in saved_maps {
             let map_il = generate_without_version(&request(game_type, 2, every_flag(), 1234));
@@ -314,6 +325,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn all_cs2_text_has_a_black_background() {
+        for game_type in [GameType::CS2KZ, GameType::CS2Vanilla] {
+            let mut map = vec![];
+            source2::write_vmap(&mut map, &generate(&request(game_type, 1, every_flag(), 1)).unwrap()).unwrap();
+            let map = String::from_utf8(map).unwrap();
+            let texts = |justify: u8| map.matches(&format!("\"justify_horizontal\" \"string\" \"{justify}\"")).count();
+            // Lines on a wall have their own, and so does each box that has a letter on all four sides
+            let (lines, sides) = (texts(0), texts(1));
+            assert!(lines > 0 && sides > 0);
+            // The map also has a list of its materials
+            assert_eq!(map.matches("black_unlit.vmat").count(), lines + sides / 4 + 1);
+        }
+    }
+
+    #[test]
+    fn cs2_maps_have_the_timer_that_its_script_looks_for() {
+        for (game_type, flags, timers) in [
+            (GameType::CS2Vanilla, every_flag(), 1), (GameType::CS2Vanilla, FEWEST_FLAGS, 0),
+            (GameType::CS2KZ, every_flag(), 1), (GameType::CS2KZ, FEWEST_FLAGS, 0),
+        ] {
+            let mut map = vec![];
+            source2::write_vmap(&mut map, &generate(&request(game_type, 1, flags, 1)).unwrap()).unwrap();
+            let map = String::from_utf8(map).unwrap();
+            for (class, name) in [
+                ("func_button", "kz_timer_start"), ("func_button", "kz_timer_stop"),
+                ("custom_hud_layout", "kz_timer_layout"), ("point_script", "kz_timer_script"),
+            ] {
+                let properties = format!("\"classname\" \"string\" \"{class}\"\n\"targetname\" \"string\" \"{name}\"\n");
+                assert_eq!(map.matches(&properties).count(), timers, "{game_type:?} {name}");
+            }
+        }
+    }
+
     // The names and the entity are what the CS2KZ plugin looks for, as long as the map has no mapping API version
     #[test]
     fn timer_zones_are_written_the_way_the_plugin_expects() {
@@ -328,7 +373,8 @@ mod tests {
                 let properties = format!("\"classname\" \"string\" \"{class}\"\n\"targetname\" \"string\" \"{name}\"\n");
                 assert_eq!(map.matches(&properties).count(), zones, "{game_type:?} {name}");
             }
-            assert_eq!(map.matches("\"func_brush\"\n\"Solidity\" \"string\" \"1\"").count(), zones * 2, "the pads shouldn't be solid");
+            let backgrounds = map.matches("black_unlit.vmat").count() - 1;
+            assert_eq!(map.matches("\"func_brush\"\n\"Solidity\" \"string\" \"1\"").count(), zones * 2 + backgrounds, "the pads shouldn't be solid");
             assert!(!map.contains("timer_mapping_api_version"));
         }
     }

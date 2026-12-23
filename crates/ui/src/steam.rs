@@ -70,6 +70,14 @@ pub fn section<R>(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egu
 }
 
 pub fn build_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+    green_button(ui, "▶  BUILD MAP", enabled)
+}
+
+pub fn launch_button(ui: &mut egui::Ui) -> egui::Response {
+    green_button(ui, "LAUNCH GAME", true)
+}
+
+fn green_button(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
     ui.scope(|ui| {
         let widgets = &mut ui.visuals_mut().widgets;
         for (widget, fill) in [
@@ -80,7 +88,7 @@ pub fn build_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
             widget.weak_bg_fill = fill;
             widget.bg_stroke = Stroke::NONE;
         }
-        let text = RichText::new("▶  BUILD MAP").size(16.0).strong().color(GREEN_TEXT);
+        let text = RichText::new(text).size(16.0).strong().color(GREEN_TEXT);
         ui.add_enabled(enabled, egui::Button::new(text).min_size(egui::vec2(170.0, 40.0)))
     }).inner
 }

@@ -10,6 +10,7 @@ use crate::config::path_var;
 use kz_map_il::map_il::MapIL;
 use crate::output::{goldsrc, source2};
 use crate::progress::Progress;
+use crate::vpk::{self, NewFile};
 
 const WAD: &[u8] = include_bytes!("../../../kz_randomizer.wad");
 
@@ -19,6 +20,18 @@ const SDHLT_STEPS: [(&str, &str, &[&str]); 4] = [
     ("VIS", "sdHLVIS_x64.exe", &[]),
     ("RAD", "sdHLRAD_x64.exe", &[]),
 ];
+
+// The timer of CS2 maps: a script, and what it shows on the HUD
+const TIMER_FILES: [(&str, &str); 3] = [
+    ("maps/scripts/kz_randomizer_timer.js", include_str!("../assets/cs2_timer/kz_randomizer_timer.js")),
+    ("panorama/layout/custom_game/kz_randomizer_timer.xml", include_str!("../assets/cs2_timer/kz_randomizer_timer.xml")),
+    ("panorama/styles/custom_game/kz_randomizer_timer.css", include_str!("../assets/cs2_timer/kz_randomizer_timer.css")),
+];
+
+// CS2 sets these again when a map starts, and then runs this file in its casual game mode.
+// Its custom game mode never ends the freeze time.
+const LAUNCH_CONFIG: &str = "gamemode_casual_server.cfg";
+const LAUNCH_SETTINGS: &str = "// Made by KZ Randomizer, for its launch button\nmp_freezetime 0\nmp_roundtime 60\n";
 
 pub type TargetError = Box<dyn Error + Send + Sync>;
 
@@ -122,6 +135,34 @@ impl Source2 {
         self.game().join("bin").join("win64").join("resourcecompiler.exe")
     }
 
+    fn cs2(&self) -> PathBuf {
+        self.game().join("bin").join("win64").join("cs2.exe")
+    }
+
+    // Starts the game on a map, with VAC turned off
+    pub fn launch(&self, map_name: &str) -> Result<(), TargetError> {
+        let cs2 = self.cs2();
+        if !cs2.is_file() {
+            return Err(format!("{} is missing; check CS2_DIR", cs2.display()).into());
+        }
+        // Someone's own settings for this game mode stay as they are
+        let config = self.game().join("csgo").join("cfg").join(LAUNCH_CONFIG);
+        if !config.exists() {
+            fs::write(&config, LAUNCH_SETTINGS).map_err(|e| format!("couldn't write {}: {e}", config.display()))?;
+        }
+        self.launch_command(map_name).spawn().map_err(|e| format!("couldn't start cs2.exe: {e}"))?;
+        Ok(())
+    }
+
+    fn launch_command(&self, map_name: &str) -> Command {
+        let cs2 = self.cs2();
+        let mut command = Command::new(&cs2);
+        // Steam's steam_appid.txt is in this folder. Without it, the game can't tell Steam which game it is.
+        command.args(["-insecure", "+game_type", "0", "+game_mode", "0", "+map", map_name]).current_dir(cs2.parent().unwrap());
+        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        command
+    }
+
     fn installed(&self, map_name: &str) -> PathBuf {
         self.game().join("csgo").join("maps").join(lowercase_name(map_name, "vpk"))
     }
@@ -143,6 +184,13 @@ impl Target for Source2 {
             fs::create_dir(dir.join("maps"))?;
         }
         source2::to_vmap_file(map_il, build_dir.source().join("maps").join(lowercase_name(map_name, "vmap")))?;
+        if source2::has_timer(map_il) {
+            for (path, contents) in TIMER_FILES {
+                let file = build_dir.source().join(path);
+                fs::create_dir_all(file.parent().unwrap())?;
+                fs::write(file, contents)?;
+            }
+        }
         Ok(build_dir)
     }
 
@@ -160,6 +208,7 @@ impl Target for Source2 {
             .args(["-fshallow", "-quiet", "-noassert", "-nop4"])
             .arg("-i")
             .arg(maps.join(lowercase_name(map_name, "vmap")))
+            .args(TIMER_FILES.iter().map(|(path, _)| build_dir.source().join(path)).filter(|file| file.exists()))
             .args(["-world", "-phys", "-bakelighting", "-lightmapMaxResolution", "1024", "-lightmapVRadQuality", "0"])
             .arg("-outroot")
             .arg(self.game())
@@ -171,12 +220,32 @@ impl Target for Source2 {
         if !status.success() || !compiled.exists() {
             return Err(format!("resourcecompiler.exe failed: {status}{}", last_lines(&log)).into());
         }
+        pack_timer(build_dir, &compiled)?;
         Ok(compiled)
     }
 
     fn install(&self, compiled: &Path, map_name: &str) -> Result<PathBuf, TargetError> {
         install_map(compiled, self.installed(map_name))
     }
+}
+
+// The compiler doesn't put the timer in the map, so this does
+fn pack_timer(build_dir: &BuildDir, map: &Path) -> Result<(), TargetError> {
+    let mut files = vec![];
+    for (source, _) in TIMER_FILES {
+        if !build_dir.source().join(source).exists() {
+            continue;
+        }
+        let (path, extension) = source.rsplit_once('.').unwrap();
+        let extension = format!("v{extension}_c");
+        let compiled = build_dir.output().join(format!("{path}.{extension}"));
+        let contents = fs::read(&compiled).map_err(|e| format!("couldn't read {}: {e}", compiled.display()))?;
+        files.push(NewFile { path: path.to_string(), extension, contents });
+    }
+    if !files.is_empty() {
+        fs::write(map, vpk::add_files(&fs::read(map)?, &files)?)?;
+    }
+    Ok(())
 }
 
 // CS2 maps are always lowercase
@@ -271,6 +340,57 @@ mod tests {
         add_file(&target.compiler());
         assert!(target.check().is_ok());
         assert!(!target.cs2_dir.join("content").exists(), "a check shouldn't make folders");
+    }
+
+    #[test]
+    fn the_timer_goes_in_the_compiled_map() {
+        let dir = tempdir().unwrap();
+        let target = source2_in(&dir);
+        let point = Some(Point { x: 0, y: 0, z: 0 });
+        for (timer, files) in [(None, 0), (point, TIMER_FILES.len())] {
+            let map_il = MapIL { timer_start: timer, timer_end: timer, ..MapIL::default() };
+            let build_dir = target.write(&map_il, "kz_mine").unwrap();
+            assert_eq!(TIMER_FILES.iter().filter(|(path, _)| build_dir.source().join(path).is_file()).count(), files);
+
+            // An empty .vpk
+            let map = build_dir.output().join("maps").join("kz_mine.vpk");
+            let empty: Vec<u8> = [0x55aa1234u32, 2, 1, 0, 0, 0, 0].iter().flat_map(|n| n.to_le_bytes()).chain([0]).collect();
+            fs::write(&map, &empty).unwrap();
+            assert_eq!(pack_timer(&build_dir, &map).is_err(), files > 0, "the compiled timer is still missing");
+            for compiled in ["maps/scripts/kz_randomizer_timer.vjs_c", "panorama/layout/custom_game/kz_randomizer_timer.vxml_c", "panorama/styles/custom_game/kz_randomizer_timer.vcss_c"] {
+                add_file(&build_dir.output().join(compiled));
+            }
+            pack_timer(&build_dir, &map).unwrap();
+            let packed = fs::read(&map).unwrap();
+            assert_eq!(packed.windows(19).filter(|w| w == b"kz_randomizer_timer").count(), files);
+        }
+    }
+
+    #[test]
+    fn a_launch_keeps_existing_settings() {
+        let dir = tempdir().unwrap();
+        let target = source2_in(&dir);
+        let config = target.game().join("csgo").join("cfg").join(LAUNCH_CONFIG);
+        add_file(&config);
+        // This isn't a program, so it can't start
+        add_file(&target.cs2());
+        assert!(target.launch("kz_mine").is_err());
+        assert_eq!(fs::read_to_string(&config).unwrap(), "");
+        fs::remove_file(&config).unwrap();
+        assert!(target.launch("kz_mine").is_err());
+        assert_eq!(fs::read_to_string(&config).unwrap(), LAUNCH_SETTINGS);
+    }
+
+    #[test]
+    fn cs2_is_launched_in_insecure_mode_on_the_map() {
+        let dir = tempdir().unwrap();
+        let target = source2_in(&dir);
+        assert!(error(target.launch("kz_mine")).contains("CS2_DIR"));
+
+        let command = target.launch_command("kz_mine");
+        assert_eq!(command.get_program(), target.cs2().as_os_str());
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["-insecure", "+game_type", "0", "+game_mode", "0", "+map", "kz_mine"]);
+        assert_eq!(command.get_current_dir(), target.cs2().parent());
     }
 
     #[test]

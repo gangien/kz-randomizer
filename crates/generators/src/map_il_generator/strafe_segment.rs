@@ -38,7 +38,7 @@ impl MapGenerator {
             let z = level * level_height;
             if level > 0 {
                 ctx.map_il.jump_blocks.push(Block {
-                    block_type: BlockType::Floor,
+                    block_type: BlockType::Structure,
                     origin: IntraSegmentPoint{x: 0, y: 0, z: z - WALL_THICKNESS}.convert(segment),
                     size: Dimension{w: end.x, h: end.y, d: WALL_THICKNESS},
                     group_id: ctx.segment_index.to_string(),
@@ -87,7 +87,7 @@ impl MapGenerator {
                     (end.x - barrier_width, barrier_y, IntraSegmentPoint{x: text_x, y: barrier_y + WALL_THICKNESS, z: text_z}, Direction::West, Direction::North)
                 };
                 ctx.map_il.jump_blocks.push(Block {
-                    block_type: BlockType::Wall,
+                    block_type: BlockType::Structure,
                     origin: IntraSegmentPoint{x: barrier_x, y: barrier_y, z}.convert(segment),
                     size: Dimension{w: barrier_width, h: WALL_THICKNESS, d: barrier_height},
                     group_id: ctx.segment_index.to_string(),
@@ -117,7 +117,8 @@ mod tests {
                 generator.generate_strafe_segment(ctx).unwrap();
                 ctx.map_il.clone()
             });
-            let walls = map_il.jump_blocks.iter().filter(|block| block.block_type == BlockType::Wall);
+            // The floor of the second level is the same type, but isn't thin
+            let walls = map_il.jump_blocks.iter().filter(|block| block.block_type == BlockType::Structure && block.size.h == WALL_THICKNESS);
             let strafes: Vec<i32> = walls.map(|wall| wall.size.w - 128).collect();
             assert_eq!(strafes, (first..=last).step_by(2).collect::<Vec<i32>>(), "{game_type:?}");
         }
