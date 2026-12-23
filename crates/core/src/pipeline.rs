@@ -280,9 +280,9 @@ mod tests {
     #[test]
     fn a_seed_keeps_giving_the_same_map() {
         let saved_maps = [
-            (GameType::CS16, 0xda843ff971db0901),
-            (GameType::CS2KZ, 0xdd6c31fb343f9031),
-            (GameType::CS2Vanilla, 0x4df0523c5a4f5a02),
+            (GameType::CS16, 0xb595c7f2458c7684),
+            (GameType::CS2KZ, 0x67fab7f171e609f),
+            (GameType::CS2Vanilla, 0xb021929b3857d106),
         ];
         for (game_type, saved) in saved_maps {
             let map_il = generate_without_version(&request(game_type, 2, every_flag(), 1234));
@@ -337,6 +337,18 @@ mod tests {
             assert!(lines > 0 && sides > 0);
             // The map also has a list of its materials
             assert_eq!(map.matches("black_unlit.vmat").count(), lines + sides / 4 + 1);
+        }
+    }
+
+    #[test]
+    fn players_cannot_leave_through_the_sky_in_cs2() {
+        for game_type in [GameType::CS2KZ, GameType::CS2Vanilla] {
+            let mut map = vec![];
+            source2::write_vmap(&mut map, &generate(&request(game_type, 1, every_flag(), 1)).unwrap()).unwrap();
+            let map = String::from_utf8(map).unwrap();
+            let sky = map.matches("toolsskybox.vmat").count();
+            assert!(sky > 1);
+            assert_eq!(map.matches("toolsplayerclip.vmat").count(), sky);
         }
     }
 

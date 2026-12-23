@@ -26,7 +26,7 @@ impl MapGenerator {
             ctx.map_il.end_zone = Some(timer_zone(segment.player_start, END_ZONE_HEIGHT, ctx.segment_index));
         }
         ctx.map_il.teleport_destination.push(TeleportDestination{ name: END_START.to_string(), origin: segment.player_start});
-        ctx.add_teleporter(segment, IntraSegmentPoint{x: 256, y: 256, z: 0}, start_name(SegmentIndex::Start as usize), "Start".to_string());
+        ctx.add_teleporter(segment, IntraSegmentPoint{x: 384, y: 64, z: 0}, start_name(SegmentIndex::Start as usize), "Start".to_string());
         Ok(segment)
     }
 }

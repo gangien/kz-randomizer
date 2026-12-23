@@ -9,7 +9,6 @@ use kz_map_il::map_il::{Block, BlockType, Direction, Ladder, MapIL, SpawnPoint, 
 
 
 const TIMER: &str = include_str!("../../assets/kz_timer.map");
-// The middle of the bottom edge against the wall, in the timer file
 const CLOCK_ANCHOR: Point = Point { x: 384, y: -126, z: -120 };
 const START_BUTTON_ANCHOR: Point = Point { x: 248, y: -146, z: -120 };
 const END_BUTTON_ANCHOR: Point = Point { x: 520, y: -146, z: -120 };

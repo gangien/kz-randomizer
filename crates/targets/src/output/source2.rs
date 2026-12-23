@@ -7,14 +7,22 @@ use std::path::Path;
 use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 
-const FLOOR_MATERIAL: &str = "materials/dev/dev_measuregeneric01b.vmat";
-const WALL_MATERIAL: &str = "materials/dev/reflectivity_30.vmat";
-const JUMP_MATERIAL: &str = "materials/dev/dev_measuregeneric01.vmat";
-const SKYBOX_MATERIAL: &str = "materials/tools/toolsskybox.vmat";
-const TRIGGER_MATERIAL: &str = "materials/tools/toolstrigger.vmat";
-const LADDER_MATERIAL: &str = "materials/tools/toolsinvisibleladder.vmat";
+struct Material {
+    path: &'static str,
+    // How much of the world the texture covers before it repeats
+    units: f64,
+}
+
+const FLOOR_MATERIAL: Material = Material { path: "materials/concrete/hr_c/hr_concrete_polished_001.vmat", units: 256.0 };
+const WALL_MATERIAL: Material = Material { path: "materials/concrete/hr_c/hr_concrete_wall_001.vmat", units: 256.0 };
+const JUMP_MATERIAL: Material = Material { path: "materials/concrete/vertigo_concretewallb.vmat", units: 256.0 };
+const SKYBOX_MATERIAL: Material = Material { path: "materials/tools/toolsskybox.vmat", units: 128.0 };
+// Players can go through the sky, but not through this
+const CLIP_MATERIAL: Material = Material { path: "materials/tools/toolsplayerclip.vmat", units: 128.0 };
+const TRIGGER_MATERIAL: Material = Material { path: "materials/tools/toolstrigger.vmat", units: 128.0 };
+const LADDER_MATERIAL: Material = Material { path: "materials/tools/toolsinvisibleladder.vmat", units: 128.0 };
 // The game doesn't draw toolsblack
-const TEXT_BACKGROUND_MATERIAL: &str = "materials/models/solids/black_unlit.vmat";
+const TEXT_BACKGROUND_MATERIAL: Material = Material { path: "materials/models/solids/black_unlit.vmat", units: 128.0 };
 const SKY: &str = "materials/skybox/sky_de_dust2.vmat";
 
 const WHITE: &str = "255 255 255 255";
@@ -25,11 +33,22 @@ const END_TINT: &str = "230 60 60 255";
 // Don't move, and use activates
 const BUTTON_FLAGS: &str = "1025";
 const TEXT_BACKGROUND_THICKNESS: i32 = 1;
+const TEXT_MARGIN: i32 = 2;
+const TEXT_FONT: &str = "Arial Black";
+// The widths of the characters from space to ~, in thousandths of the font's size
+const TEXT_FONT_WIDTHS: [i32; 95] = [
+    334, 333, 500, 660, 667, 1000, 889, 278, 389, 389, 556, 660, 333, 333, 333, 278,
+    667, 667, 667, 667, 667, 667, 667, 667, 667, 667, 333, 333, 660, 660, 660, 611,
+    740, 778, 778, 778, 778, 722, 667, 833, 833, 389, 667, 833, 667, 944, 833, 833,
+    722, 833, 778, 722, 722, 833, 778, 1000, 778, 778, 722, 389, 278, 389, 660, 500,
+    333, 667, 667, 667, 667, 667, 389, 667, 667, 333, 333, 667, 333, 1000, 667, 667,
+    667, 667, 444, 611, 444, 667, 611, 944, 667, 611, 556, 389, 278, 389, 660,
+];
+// How high a line of the font is, in thousandths of its size
+const TEXT_FONT_HEIGHT: i32 = 1411;
 const BUTTON_SIZE: Dimension = Dimension { w: 32, h: 4, d: 32 };
 
 const CEILING_NITS: &str = "12";
-
-const TEXTURE_UNITS: f64 = 128.0;
 
 // Every block is a box, so the way its corners, edges and faces connect never changes. An edge is stored
 // as two halves, one for the face on each side of it: half 0 and 1 are the same edge, then 2 and 3, and so on.
@@ -172,7 +191,7 @@ impl<W: Write> Dmx<W> {
         self.entity_of(class, origin, angles, properties, mesh.map(|block| (block, material(block))))
     }
 
-    fn entity_of(&mut self, class: &str, origin: [f64; 3], angles: &str, properties: &[(&str, String)], mesh: Option<(&Block, &str)>) -> io::Result<()> {
+    fn entity_of(&mut self, class: &str, origin: [f64; 3], angles: &str, properties: &[(&str, String)], mesh: Option<(&Block, &Material)>) -> io::Result<()> {
         self.open_item("CMapEntity")?;
         self.node_ids()?;
         self.open_items("children")?;
@@ -218,7 +237,7 @@ impl<W: Write> Dmx<W> {
         self.mesh_of(block, material(block), shadows)
     }
 
-    fn mesh_of(&mut self, block: &Block, material: &str, shadows: bool) -> io::Result<()> {
+    fn mesh_of(&mut self, block: &Block, material: &Material, shadows: bool) -> io::Result<()> {
         let middle = center(block.origin, block.size);
         let size = [block.size.w as f64, block.size.h as f64, block.size.d as f64];
         let corner = |i: usize| [CORNERS[i][0] * size[0], CORNERS[i][1] * size[1], CORNERS[i][2] * size[2]];
@@ -240,7 +259,7 @@ impl<W: Write> Dmx<W> {
         self.list("edgeVertexDataIndices", "int_array", 0..24)?;
         self.list("faceEdgeIndices", "int_array", FACE_HALF_EDGES)?;
         self.list("faceDataIndices", "int_array", 0..6)?;
-        self.list("materials", "string_array", [material])?;
+        self.list("materials", "string_array", [material.path])?;
 
         self.open_streams("vertexData", 8)?;
         self.stream("position", 3, "vector3_array", (0..8).map(|i| vector(corner(i))))?;
@@ -252,7 +271,7 @@ impl<W: Write> Dmx<W> {
             let face = &FACES[HALF_EDGE_FACES[i]];
             let local = corner(HALF_EDGE_CORNERS[i]);
             let world = [local[0] + middle[0], local[1] + middle[1], local[2] + middle[2]];
-            vector([dot(world, face.u) / TEXTURE_UNITS, dot(world, face.v) / TEXTURE_UNITS])
+            vector([dot(world, face.u) / material.units, dot(world, face.v) / material.units])
         }))?;
         self.stream("normal", 1, "vector3_array", HALF_EDGE_FACES.map(|f| vector(FACES[f].normal)))?;
         self.stream("tangent", 1, "vector4_array", HALF_EDGE_FACES.map(|f| format!("{} {}", vector(FACES[f].u), FACES[f].tangent_sign)))?;
@@ -277,7 +296,8 @@ impl<W: Write> Dmx<W> {
         self.close()?;
         self.close()?;
 
-        self.value("disableShadows", "bool", !shadows as u8)?;
+        // 0 is every shadow, and 1 is none, so that light goes through it
+        self.value("disableShadows", "int", if shadows { 0 } else { 1 })?;
         self.value("bakelighting", "bool", 1)?;
         self.value("tintColor", "color", tint(block))?;
         self.value("physicsType", "string", "default")?;
@@ -286,14 +306,14 @@ impl<W: Write> Dmx<W> {
     }
 }
 
-fn material(block: &Block) -> &'static str {
+fn material(block: &Block) -> &'static Material {
     match block.block_type {
-        BlockType::Jump | BlockType::Bhop | BlockType::StartPad | BlockType::EndPad => JUMP_MATERIAL,
-        BlockType::Structure | BlockType::Floor => FLOOR_MATERIAL,
-        BlockType::Sky => SKYBOX_MATERIAL,
-        BlockType::Wall => WALL_MATERIAL,
-        BlockType::Trigger => TRIGGER_MATERIAL,
-        BlockType::Ladder => LADDER_MATERIAL,
+        BlockType::Jump | BlockType::Bhop | BlockType::StartPad | BlockType::EndPad => &JUMP_MATERIAL,
+        BlockType::Structure | BlockType::Floor => &FLOOR_MATERIAL,
+        BlockType::Sky => &SKYBOX_MATERIAL,
+        BlockType::Wall => &WALL_MATERIAL,
+        BlockType::Trigger => &TRIGGER_MATERIAL,
+        BlockType::Ladder => &LADDER_MATERIAL,
     }
 }
 
@@ -387,7 +407,7 @@ fn write_text(dmx: &mut Dmx<impl Write>, first: &TextBlock, face: Direction, mes
     // Just in front of its background
     let one_sided = first.directions.len() == 1;
     let out = if one_sided { TEXT_BACKGROUND_THICKNESS as f64 - half } else { half } + 0.25;
-    let left = if one_sided { half } else { 0.0 };
+    let left = if one_sided { half - TEXT_MARGIN as f64 } else { 0.0 };
     let middle = center(first.origin, first.size);
     let right = [right.x as f64, right.y as f64];
     let origin = [
@@ -402,7 +422,7 @@ fn write_text(dmx: &mut Dmx<impl Write>, first: &TextBlock, face: Direction, mes
         ("color", WHITE.into()),
         ("world_units_per_pixel", "0.25".into()),
         ("font_size", (first.size.d * 4).to_string()),
-        ("font_name", "Arial Black".into()),
+        ("font_name", TEXT_FONT.into()),
         ("justify_horizontal", if one_sided { "0" } else { "1" }.into()),
         ("justify_vertical", "1".into()),
         ("reorient_mode", "0".into()),
@@ -410,28 +430,40 @@ fn write_text(dmx: &mut Dmx<impl Write>, first: &TextBlock, face: Direction, mes
     ], None)
 }
 
+fn text_width(message: &str, height: i32) -> i32 {
+    let widths = message.chars().map(|c| {
+        // The widest one, for anything that isn't in the list
+        (c as usize).checked_sub(' ' as usize).and_then(|i| TEXT_FONT_WIDTHS.get(i)).copied().unwrap_or(1000)
+    });
+    (widths.sum::<i32>() * height + TEXT_FONT_HEIGHT - 1) / TEXT_FONT_HEIGHT
+}
+
 // Players can walk through it, like the text in CS 1.6
-fn write_text_background(dmx: &mut Dmx<impl Write>, first: &TextBlock, last: &TextBlock) -> io::Result<()> {
-    let (a, b) = (first.origin, last.origin);
-    let mut origin = Point { x: a.x.min(b.x), y: a.y.min(b.y), z: a.z.min(b.z) };
-    let mut size = Dimension {
-        w: (a.x - b.x).abs() + first.size.w,
-        h: (a.y - b.y).abs() + first.size.h,
-        d: (a.z - b.z).abs() + first.size.d,
-    };
+fn write_text_background(dmx: &mut Dmx<impl Write>, first: &TextBlock, message: &str) -> io::Result<()> {
+    let (mut origin, mut size) = (first.origin, first.size);
     // One sided text goes against the wall behind it. Text you can walk around stays a box.
     if first.directions.len() == 1 {
+        let width = text_width(message, first.size.d) + TEXT_MARGIN * 2;
         let thickness = TEXT_BACKGROUND_THICKNESS;
         match first.directions.iter().next() {
-            Some(Direction::North) => size.h = thickness,
-            Some(Direction::East) => size.w = thickness,
-            Some(Direction::South) => (origin.y, size.h) = (origin.y + size.h - thickness, thickness),
-            Some(Direction::West) => (origin.x, size.w) = (origin.x + size.w - thickness, thickness),
+            Some(Direction::South) => {
+                origin.y += size.h - thickness;
+                (size.w, size.h) = (width, thickness);
+            }
+            Some(Direction::East) => (size.w, size.h) = (thickness, width),
+            Some(Direction::North) => {
+                origin.x += size.w - width;
+                (size.w, size.h) = (width, thickness);
+            }
+            Some(Direction::West) => {
+                origin = origin + Point { x: size.w - thickness, y: size.h - width, z: 0 };
+                (size.w, size.h) = (thickness, width);
+            }
             _ => return Ok(()),
         }
     }
     let block = Block { block_type: BlockType::Structure, origin, size, group_id: first.group_id.clone() };
-    dmx.entity_of("func_brush", center(origin, size), "0 0 0", &[("Solidity", "1".into())], Some((&block, TEXT_BACKGROUND_MATERIAL)))
+    dmx.entity_of("func_brush", center(origin, size), "0 0 0", &[("Solidity", "1".into())], Some((&block, &TEXT_BACKGROUND_MATERIAL)))
 }
 
 struct Room {
@@ -450,12 +482,14 @@ pub fn write_vmap(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
     writeln!(dmx.w, "<!-- dmx encoding keyvalues2 4 format vmap 40 -->")?;
     writeln!(dmx.w, r#""$prefix_element$""#)?;
     dmx.open_id()?;
-    let mut materials = vec![FLOOR_MATERIAL, WALL_MATERIAL, JUMP_MATERIAL, SKYBOX_MATERIAL, TRIGGER_MATERIAL, SKY];
+    let mut materials = vec![
+        FLOOR_MATERIAL.path, WALL_MATERIAL.path, JUMP_MATERIAL.path, SKYBOX_MATERIAL.path, CLIP_MATERIAL.path, TRIGGER_MATERIAL.path, SKY,
+    ];
     if !map_il.ladders.is_empty() {
-        materials.push(LADDER_MATERIAL);
+        materials.push(LADDER_MATERIAL.path);
     }
     if !map_il.text_blocks.is_empty() {
-        materials.push(TEXT_BACKGROUND_MATERIAL);
+        materials.push(TEXT_BACKGROUND_MATERIAL.path);
     }
     dmx.list("map_asset_references", "string_array", materials)?;
     dmx.close()?;
@@ -525,6 +559,9 @@ pub fn write_vmap(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
 fn write_world(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
     for block in &map_il.blocks {
         dmx.mesh(block, true)?;
+        if block.block_type == BlockType::Sky {
+            dmx.mesh_of(block, &CLIP_MATERIAL, false)?;
+        }
     }
     for block in &map_il.jump_blocks {
         dmx.mesh(block, false)?;
@@ -562,9 +599,9 @@ fn write_texts(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
     let mut blocks = map_il.text_blocks.iter().peekable();
     while let Some(first) = blocks.next() {
         let mut message = first.character.to_string();
-        let mut last = first;
         let only_face = first.directions.iter().next().filter(|_| first.directions.len() == 1);
         if let Some((right, _)) = only_face.and_then(|face| reading_direction(*face)) {
+            let mut last = first;
             while let Some(next) = blocks.next_if(|next| {
                 let step = last.size.w;
                 next.directions == last.directions
@@ -574,7 +611,7 @@ fn write_texts(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
                 last = next;
             }
         }
-        write_text_background(dmx, first, last)?;
+        write_text_background(dmx, first, &message)?;
         for face in [Direction::North, Direction::East, Direction::South, Direction::West] {
             if first.directions.contains(&face) {
                 write_text(dmx, first, face, &message)?;
@@ -640,4 +677,18 @@ fn write_lights(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
         ], None)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_as_wide_as_its_characters() {
+        assert_eq!(text_width("", 16), 0);
+        assert_eq!(text_width("228", 16), 23);
+        assert_eq!(text_width("i", 16), 4);
+        // Not in the font's list, so it gets the most room
+        assert_eq!(text_width("é", 16), text_width("W", 16));
+    }
 }
