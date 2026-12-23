@@ -8,10 +8,8 @@ use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType, Direction, Ladder, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 
 
+// The clock and both buttons are all at 0 0 0 in it: the middle of their bottom edge, against the wall
 const TIMER: &str = include_str!("../../assets/kz_timer.map");
-const CLOCK_ANCHOR: Point = Point { x: 384, y: -126, z: -120 };
-const START_BUTTON_ANCHOR: Point = Point { x: 248, y: -146, z: -120 };
-const END_BUTTON_ANCHOR: Point = Point { x: 520, y: -146, z: -120 };
 
 fn write_timer(w: &mut impl Write, clock: Point, start: Point, end: Point) -> io::Result<()> {
     let mut entity: Vec<&str> = vec![];
@@ -25,11 +23,11 @@ fn write_timer(w: &mut impl Write, clock: Point, start: Point, end: Point) -> io
         }
         if depth == 0 {
             let offset = if entity.contains(&r#""target" "counter_start""#) {
-                start - START_BUTTON_ANCHOR
+                start
             } else if entity.contains(&r#""target" "counter_off""#) {
-                end - END_BUTTON_ANCHOR
+                end
             } else {
-                clock - CLOCK_ANCHOR
+                clock
             };
             write_timer_entity(w, &entity, offset)?;
             entity.clear();
