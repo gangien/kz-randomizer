@@ -12,7 +12,7 @@ const START_ZONE_HEIGHT: i32 = 4;
 impl MapGenerator {
     pub fn generate_jump_segment(&self, ctx: &mut JumpContext) -> Result<Segment, String> {
         let generator = jump_generators::pick(jump_generators::ALL, self.settings.game_type, ctx.rng)?;
-        let dim = generator.room(self.settings.length);
+        let dim = generator.room(self.settings.game_type, self.settings.length);
         let starting_point = self.find_segment_start_point(ctx, dim)?;
         let segment = self.generate_segment(ctx.map_il, starting_point, dim, ctx.segment_index);
 

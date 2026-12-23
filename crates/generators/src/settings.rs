@@ -30,15 +30,12 @@ pub enum GameType {
 
 impl GameType {
     pub const ALL: [GameType; 3] = [GameType::CS16, GameType::CS2KZ, GameType::CS2Vanilla];
-
-    // The timer of a CS2 KZ map starts in its first jump room, so it needs one
-    pub fn min_segments(self) -> u8 {
-        if self == GameType::CS2KZ { 2 } else { 0 }
-    }
-
-    // CS 1.6 can't load a map with more than 64 blocks of lightmaps (AllocBlock in the log of the compiler)
-    pub fn max_segments(self, length: Length) -> u8 {
-        if self == GameType::CS16 && length == Length::Max { 18 } else { MAX_SEGMENTS }
+    pub fn max_jump_segments(self, length: Length) -> u8 {
+        match (self, length) {
+            (GameType::CS16, Length::Long) => 17,
+            (GameType::CS16, Length::Max) => 9,
+            _ => MAX_JUMP_SEGMENTS,
+        }
     }
 }
 
@@ -126,13 +123,14 @@ const fn version_number(text: &str) -> u8 {
 }
 
 pub const MAGIC: &[u8; 2] = b"GA";
-pub const MAX_SEGMENTS: u8 = 25;
+pub const MIN_JUMP_SEGMENTS: u8 = 1;
+pub const MAX_JUMP_SEGMENTS: u8 = 25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputSettings {
     pub magic: [char; 2],
     pub flags: u32,
-    pub segments: u8,
+    pub jump_segments: u8,
     pub game_type: GameType,
     pub major: u8,
     pub minor: u8,
@@ -143,11 +141,11 @@ pub struct InputSettings {
 
 impl InputSettings {
 
-    pub fn new(game_type: GameType, map_type: MapType, difficulty: u8, segments: u8, flags: u32) -> Result<Self, String> {
+    pub fn new(game_type: GameType, map_type: MapType, difficulty: u8, jump_segments: u8, flags: u32) -> Result<Self, String> {
         Self {
             magic: MAGIC.map(char::from),
             flags,
-            segments,
+            jump_segments,
             game_type,
             major: VER_MAJOR,
             minor: VER_MINOR,
@@ -178,7 +176,7 @@ impl InputSettings {
     // Also changes what the new game can't have
     pub fn set_game_type(&mut self, game_type: GameType) {
         self.game_type = game_type;
-        self.segments = self.segments.clamp(game_type.min_segments(), game_type.max_segments(self.length));
+        self.jump_segments = self.jump_segments.min(game_type.max_jump_segments(self.length));
         for flag in InputFlags::ALL {
             if !flag.is_for(game_type) {
                 self.set_flag(flag, false);
@@ -188,7 +186,7 @@ impl InputSettings {
 
     pub fn set_length(&mut self, length: Length) {
         self.length = length;
-        self.segments = self.segments.min(self.game_type.max_segments(length));
+        self.jump_segments = self.jump_segments.min(self.game_type.max_jump_segments(length));
     }
 
     pub fn from_base64(text: &str) -> Result<Self, String> {
@@ -219,7 +217,7 @@ impl InputSettings {
         let ret = Self {
             magic: std::array::from_fn(|i| b[i] as char),
             flags: read_u32(2),
-            segments: read_u8(6),
+            jump_segments: read_u8(6),
             game_type,
             major: read_u8(8),
             minor: read_u8(9),
@@ -238,14 +236,13 @@ impl InputSettings {
             }
         }
 
-        let most = ret.game_type.max_segments(ret.length);
-        if ret.segments > most {
-            return Err(format!("too many segments: {}, a {:?} map with length {:?} can have at most {most}", ret.segments, ret.game_type, ret.length));
+        let most = ret.game_type.max_jump_segments(ret.length);
+        if ret.jump_segments > most {
+            return Err(format!("too many jump segments: {}, a {:?} map with length {:?} can have at most {most}", ret.jump_segments, ret.game_type, ret.length));
         }
 
-        let fewest = ret.game_type.min_segments();
-        if ret.segments < fewest {
-            return Err(format!("too few segments: {}, a {:?} map needs at least {fewest}", ret.segments, ret.game_type));
+        if ret.jump_segments < MIN_JUMP_SEGMENTS {
+            return Err(format!("too few jump segments: {}, a map needs at least {MIN_JUMP_SEGMENTS}", ret.jump_segments));
         }
 
         if(!ret.has_flag(InputFlags::EmbedTextures)) {
@@ -259,7 +256,7 @@ impl InputSettings {
 
         b.extend(self.magic.iter().map(|&c| c as u8));
         b.extend_from_slice(&self.flags.to_le_bytes());
-        b.extend_from_slice(&self.segments.to_le_bytes());
+        b.extend_from_slice(&self.jump_segments.to_le_bytes());
         b.push(self.game_type as u8);
         b.extend_from_slice(&self.major.to_le_bytes());
         b.extend_from_slice(&self.minor.to_le_bytes());
@@ -304,7 +301,7 @@ mod tests {
     #[test]
     fn strings_without_a_length_still_work() {
         let settings = InputSettings::from_base64("R0EEAAAAAQABAgMA").unwrap();
-        assert_eq!((settings.segments, settings.revision, settings.length), (1, 3, Length::Medium));
+        assert_eq!((settings.jump_segments, settings.revision, settings.length), (1, 3, Length::Medium));
     }
 
     #[test]
@@ -340,32 +337,35 @@ mod tests {
     }
 
     #[test]
-    fn cs2kz_maps_need_a_room_to_start_the_timer_in() {
-        let with = |game_type, segments| InputSettings::new(game_type, MapType::Simple, 0, segments, 1 << InputFlags::EmbedTextures as u32);
-        assert_eq!(with(GameType::CS2KZ, 1), Err("too few segments: 1, a CS2KZ map needs at least 2".to_string()));
-        assert!(with(GameType::CS2KZ, 2).is_ok());
-        assert!(with(GameType::CS16, 1).is_ok() && with(GameType::CS2Vanilla, 1).is_ok());
+    fn every_map_needs_a_jump_room() {
+        for game_type in GameType::ALL {
+            let with = |jump_segments| InputSettings::new(game_type, MapType::Simple, 0, jump_segments, 1 << InputFlags::EmbedTextures as u32);
+            assert_eq!(with(0), Err("too few jump segments: 0, a map needs at least 1".to_string()));
+            assert!(with(1).is_ok());
+        }
     }
 
     #[test]
-    fn the_longest_cs16_maps_have_fewer_segments() {
+    fn the_longest_cs16_maps_have_fewer_rooms() {
         let flags = 1 << InputFlags::EmbedTextures as u32;
-        let mut settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, MAX_SEGMENTS, flags).unwrap();
-        settings.set_length(Length::Long);
-        assert_eq!(settings.segments, MAX_SEGMENTS);
+        let mut settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, MAX_JUMP_SEGMENTS, flags).unwrap();
+        settings.set_length(Length::Min);
+        assert_eq!(settings.jump_segments, MAX_JUMP_SEGMENTS);
 
         let too_long = InputSettings { length: Length::Max, ..settings };
-        let error = "too many segments: 25, a CS16 map with length Max can have at most 18".to_string();
+        let error = "too many jump segments: 25, a CS16 map with length Max can have at most 9".to_string();
         assert_eq!(InputSettings::from_base64(&too_long.to_base64()), Err(error));
 
-        settings.set_length(Length::Max);
-        assert_eq!(settings.segments, 18);
+        for (length, most) in [(Length::Long, 17), (Length::Max, 9)] {
+            settings.set_length(length);
+            assert_eq!(settings.jump_segments, most);
+        }
         assert_eq!(InputSettings::from_base64(&settings.to_base64()), Ok(settings));
 
         let mut settings = InputSettings { game_type: GameType::CS2KZ, ..too_long };
         assert_eq!(InputSettings::from_base64(&settings.to_base64()), Ok(settings));
         settings.set_game_type(GameType::CS16);
-        assert_eq!(settings.segments, 18);
+        assert_eq!(settings.jump_segments, 9);
     }
 
     #[test]
@@ -374,13 +374,13 @@ mod tests {
         let mut settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, flags).unwrap();
 
         settings.set_game_type(GameType::CS2KZ);
-        assert_eq!((settings.game_type, settings.segments), (GameType::CS2KZ, 2));
+        assert_eq!((settings.game_type, settings.jump_segments), (GameType::CS2KZ, 1));
         let on: Vec<InputFlags> = InputFlags::ALL.into_iter().filter(|flag| settings.has_flag(*flag)).collect();
         assert_eq!(on, [InputFlags::LJRoom, InputFlags::EmbedTextures]);
         assert!(InputSettings::from_base64(&settings.to_base64()).is_ok());
 
-        settings.segments = 9;
+        settings.jump_segments = 9;
         settings.set_game_type(GameType::CS16);
-        assert_eq!(settings.segments, 9);
+        assert_eq!(settings.jump_segments, 9);
     }
 }

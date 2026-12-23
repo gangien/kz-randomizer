@@ -43,7 +43,7 @@ mod tests {
             self.game_types
         }
 
-        fn room(&self, _length: Length) -> SegmentDimension {
+        fn room(&self, _game_type: GameType, _length: Length) -> SegmentDimension {
             SegmentDimension { w: self.width, h: 1, d: 1 }
         }
 
@@ -74,7 +74,7 @@ mod tests {
         let only_cs16 = Fake { width: 2, game_types: &[GameType::CS16] };
         let widths = |game_type| -> Vec<i32> {
             let mut rng = SplitMix64::new(1);
-            let mut widths: Vec<i32> = (0..100).map(|_| pick(&[&anywhere, &only_cs16], game_type, &mut rng).unwrap().room(Length::Medium).w).collect();
+            let mut widths: Vec<i32> = (0..100).map(|_| pick(&[&anywhere, &only_cs16], game_type, &mut rng).unwrap().room(game_type, Length::Medium).w).collect();
             widths.sort();
             widths.dedup();
             widths
@@ -99,10 +99,10 @@ mod tests {
         for generator in ALL {
             for game_type in generator.game_types() {
                 for (seed, length) in (0..50).flat_map(|seed| Length::ALL.map(|length| (seed, length))) {
-                    let settings = InputSettings::new(*game_type, MapType::Simple, 0, 2, 1 << InputFlags::EmbedTextures as u32).unwrap();
+                    let settings = InputSettings::new(*game_type, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
                     let mut map_il = MapIL::default();
                     let segment = MapGenerator::new(settings, seed, String::new())
-                        .generate_segment(&mut map_il, SegmentPoint { x: 0, y: 0, z: 0 }, generator.room(length), 0);
+                        .generate_segment(&mut map_il, SegmentPoint { x: 0, y: 0, z: 0 }, generator.room(*game_type, length), 0);
                     let jump_rules = JumpRules::for_game(*game_type);
                     let mut ctx = JumpContext {
                         rng: &mut SplitMix64::new(seed),

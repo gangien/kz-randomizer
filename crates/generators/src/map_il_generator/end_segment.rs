@@ -17,7 +17,10 @@ impl MapGenerator {
         let segment = self.generate_segment(ctx.map_il, starting_point, dim, ctx.segment_index);
 
         if self.settings.has_flag(InputFlags::Timer) {
-            ctx.map_il.timer_end = Some(IntraSegmentPoint{x: 224, y: SEGMENT_UNIT - WALL_THICKNESS * 2, z: 56}.convert(segment));
+            let far_wall = SEGMENT_UNIT - WALL_THICKNESS * 2;
+            ctx.map_il.timer_end = Some(IntraSegmentPoint{x: 224, y: far_wall, z: 56}.convert(segment));
+            // Above the button
+            ctx.map_il.timer_clock = Some(IntraSegmentPoint{x: 224, y: far_wall, z: 80}.convert(segment));
         }
         if self.settings.game_type == GameType::CS2KZ {
             ctx.map_il.end_zone = Some(timer_zone(segment.player_start, END_ZONE_HEIGHT, ctx.segment_index));

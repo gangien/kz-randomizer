@@ -115,7 +115,7 @@ mod tests {
 
     use super::{build_for, generate, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
     use kz_generators::map_il_generator::MapGenerator;
-    use kz_generators::settings::{GameType, InputFlags, InputSettings, Length, MapType, MAX_SEGMENTS, VERSION};
+    use kz_generators::settings::{GameType, InputFlags, InputSettings, Length, MapType, MAX_JUMP_SEGMENTS, MIN_JUMP_SEGMENTS, VERSION};
     use kz_map_il::map_il::MapIL;
     use kz_targets::build_dir::BuildDir;
     use kz_targets::compile::{Target, TargetError};
@@ -128,8 +128,8 @@ mod tests {
         InputFlags::ALL.iter().map(|flag| 1 << *flag as u32).sum()
     }
 
-    fn request(game_type: GameType, segments: u8, flags: u32, seed: u64) -> BuildRequest {
-        let settings = InputSettings::new(game_type, MapType::Simple, 0, segments, flags).unwrap();
+    fn request(game_type: GameType, jump_segments: u8, flags: u32, seed: u64) -> BuildRequest {
+        let settings = InputSettings::new(game_type, MapType::Simple, 0, jump_segments, flags).unwrap();
         BuildRequest { settings, seed, map_name: "test".to_string(), settings_b64: settings.to_base64(), debug: false }
     }
 
@@ -244,9 +244,9 @@ mod tests {
             for (game_type, length) in GameType::ALL.into_iter().flat_map(|game_type| Length::ALL.map(|length| (game_type, length))) {
                 scope.spawn(move || {
                     for flags in [FEWEST_FLAGS, every_flag()] {
-                        for segments in [0, 1, 2, MAX_SEGMENTS].into_iter().filter(|segments| *segments >= game_type.min_segments()) {
+                        for jump_segments in [MIN_JUMP_SEGMENTS, 2, MAX_JUMP_SEGMENTS] {
                             for seed in [0, 1, 2, u64::MAX] {
-                                let mut request = request(game_type, segments, flags, seed);
+                                let mut request = request(game_type, jump_segments, flags, seed);
                                 request.settings.set_length(length);
                                 request.settings_b64 = request.settings.to_base64();
                                 if let Err(e) = generate(&request) {
@@ -269,12 +269,12 @@ mod tests {
     #[test]
     fn a_seed_keeps_giving_the_same_map() {
         let saved_maps = [
-            (GameType::CS16, 0xed98205313528b66),
-            (GameType::CS2KZ, 0xbc008a2db565856),
-            (GameType::CS2Vanilla, 0xeed3f836efb86dfc),
+            (GameType::CS16, 0x9b90a1375df2e8f9),
+            (GameType::CS2KZ, 0xaf22af21329de4b9),
+            (GameType::CS2Vanilla, 0x213b5fd76371ddd4),
         ];
         for (game_type, saved) in saved_maps {
-            let map_il = generate_without_version(&request(game_type, 3, every_flag(), 1234));
+            let map_il = generate_without_version(&request(game_type, 2, every_flag(), 1234));
             let mut hash = Hash(0xcbf29ce484222325);
             match game_type {
                 GameType::CS16 => goldsrc::write_map(&mut hash, &map_il).unwrap(),
@@ -298,7 +298,7 @@ mod tests {
         let flags = FEWEST_FLAGS | 1 << InputFlags::LadderRoom as u32;
         for (flags, ladders) in [(FEWEST_FLAGS, 0), (flags, 10)] {
             let mut map = vec![];
-            goldsrc::write_map(&mut map, &generate(&request(GameType::CS16, 2, flags, 1)).unwrap()).unwrap();
+            goldsrc::write_map(&mut map, &generate(&request(GameType::CS16, 1, flags, 1)).unwrap()).unwrap();
             let map = String::from_utf8(map).unwrap();
             let entities: Vec<&str> = map.split("\"classname\"").filter(|entity| entity.starts_with(" \"func_ladder\"")).collect();
             assert_eq!(entities.len(), ladders);
@@ -307,7 +307,7 @@ mod tests {
 
             for game_type in [GameType::CS2KZ, GameType::CS2Vanilla] {
                 let mut map = vec![];
-                source2::write_vmap(&mut map, &generate(&request(game_type, 2, flags, 1)).unwrap()).unwrap();
+                source2::write_vmap(&mut map, &generate(&request(game_type, 1, flags, 1)).unwrap()).unwrap();
                 let uses = String::from_utf8(map).unwrap().matches("toolsinvisibleladder.vmat").count();
                 assert_eq!(uses, if ladders == 0 { 0 } else { ladders + 1 });
             }
@@ -319,7 +319,7 @@ mod tests {
     fn timer_zones_are_written_the_way_the_plugin_expects() {
         for (game_type, zones) in [(GameType::CS2KZ, 1), (GameType::CS2Vanilla, 0)] {
             let mut map = vec![];
-            source2::write_vmap(&mut map, &generate(&request(game_type, 2, every_flag(), 1)).unwrap()).unwrap();
+            source2::write_vmap(&mut map, &generate(&request(game_type, 1, every_flag(), 1)).unwrap()).unwrap();
             let map = String::from_utf8(map).unwrap();
             for (class, name) in [
                 ("trigger_multiple", "timer_startzone"), ("trigger_multiple", "timer_endzone"),

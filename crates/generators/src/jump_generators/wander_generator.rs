@@ -2,7 +2,7 @@ use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
 use kz_map_il::map_il::{Block, BlockType};
 use crate::rng::Rng;
-use crate::settings::Length;
+use crate::settings::{GameType, Length};
 use super::jump_generator::{JumpContext, JumpGenerator, JumpRules};
 use super::jump_physics::{air_time, direction_towards, max_gap, place, run_up_speed, snap, sweep_hits, Rect, GRID};
 
@@ -23,6 +23,17 @@ const STRAFE_STRIDE: f64 = (STRAFE_GAP + (MIN_SIZE + MAX_SIZE) / 2) as f64;
 const STRAFE_WALL_HEIGHT: i32 = 112;
 const STRAFE_SPACE: i32 = 48;
 
+// The tall blocks in the way of some of the other jumps. There's always a straight line past them.
+// This is how many jumps there are for each one, at most.
+const JUMPS_PER_OBSTACLE: usize = 3;
+const OBSTACLE_TRIES: usize = 150;
+const MIN_OBSTACLE: i32 = 16;
+const MAX_OBSTACLE: i32 = 64;
+const OBSTACLE_HEIGHT: i32 = 112;
+const OBSTACLE_OVERLAP: i32 = 8;
+// How far a player who takes that line stays away from the obstacle
+const OBSTACLE_MARGIN: i32 = 4;
+
 const SIZES_PER_BLOCK: usize = 10;
 const DIRECTIONS_PER_SIZE: usize = 8;
 const MAX_DEAD_ENDS: usize = 30;
@@ -31,14 +42,22 @@ const ATTEMPTS: usize = 1000;
 pub struct WanderGenerator;
 
 impl JumpGenerator for WanderGenerator {
-    fn room(&self, length: Length) -> SegmentDimension {
+    fn room(&self, game_type: GameType, length: Length) -> SegmentDimension {
         let h = match length {
-            Length::Min => 3,
+            // Jumps are lower in CS 1.6, so it needs more blocks to get to the top, and they don't fit in 2
+            Length::Min if game_type == GameType::CS16 => 3,
+            Length::Min => 2,
             Length::Medium => 4,
             Length::Long => 8,
             Length::Max => 12,
         };
-        SegmentDimension { w: 1, h, d: 1 }
+        let w = match length {
+            Length::Min => 1,
+            Length::Medium => 1,
+            Length::Long => 2,
+            Length::Max => 3,
+        };
+        SegmentDimension { w: w, h, d: 1 }
     }
 
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String> {
@@ -66,6 +85,16 @@ impl JumpGenerator for WanderGenerator {
             }
         }
 
+        for obstacle in path.iter().filter_map(|platform| platform.obstacle) {
+            let area = obstacle.area;
+            ctx.map_il.jump_blocks.push(Block {
+                block_type: BlockType::Structure,
+                origin: Point { x: area.x0, y: area.y0, z: obstacle.bottom },
+                size: Dimension { w: area.w(), h: area.h(), d: obstacle.top - obstacle.bottom },
+                group_id: ctx.segment_index.to_string(),
+            });
+        }
+
         let Rect { x0, y0, x1, y1 } = course.end.area;
         Ok(segment.point_inside(Point { x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: course.end.top }))
     }
@@ -78,6 +107,14 @@ struct Platform {
     speed: f64,
     // Stands in the way of the jump to this platform
     wall: Option<Wall>,
+    obstacle: Option<Obstacle>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Obstacle {
+    area: Rect,
+    bottom: i32,
+    top: i32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,6 +129,7 @@ struct Course<'a> {
     room: Rect,
     floor_top: i32,
     ceiling: i32,
+    sky_bottom: i32,
     max_rise: i32,
     start: Platform,
     end: Platform,
@@ -124,6 +162,7 @@ impl<'a> Course<'a> {
             top: floor_top,
             speed: rules.max_speed,
             wall: None,
+            obstacle: None,
         };
         let end = Platform {
             area: Rect::centred(seg.player_end.x as f64, seg.player_end.y as f64, MAX_SIZE, MAX_SIZE).pushed_inside(&room),
@@ -133,6 +172,7 @@ impl<'a> Course<'a> {
                 .max(floor_top + GRID),
             speed: 0.0,
             wall: None,
+            obstacle: None,
         };
 
         let typical_gap = (MIN_GAP as f64 + GAP_SAFETY * max_gap(rules, max_rise, rules.max_speed)) / 2.0;
@@ -151,6 +191,7 @@ impl<'a> Course<'a> {
             room,
             floor_top,
             ceiling,
+            sky_bottom,
             max_rise,
             start,
             end,
@@ -195,7 +236,69 @@ impl<'a> Course<'a> {
             }
         }
         path.push(self.end);
-        self.walls_are_clear(&path).then_some(path)
+        if !self.walls_are_clear(&path) {
+            return None;
+        }
+        self.add_obstacles(rng, &mut path).then_some(path)
+    }
+
+    // Not for the first jump, because you can walk around on the floor, and not for the last one.
+    // Returns whether there was space for any.
+    fn add_obstacles(&self, rng: &mut dyn Rng, path: &mut [Platform]) -> bool {
+        let mut free: Vec<usize> = (2..path.len() - 1).filter(|&jump| path[jump].wall.is_none()).collect();
+        let mut left = path.len() / JUMPS_PER_OBSTACLE;
+        while left > 0 && !free.is_empty() {
+            let jump = free.swap_remove(rng.range(0, free.len() as i32 - 1) as usize);
+            path[jump].obstacle = (0..OBSTACLE_TRIES).find_map(|_| self.obstacle(rng, path, jump));
+            left -= path[jump].obstacle.is_some() as usize;
+        }
+        path.iter().any(|block| block.obstacle.is_some())
+    }
+
+    fn obstacle(&self, rng: &mut dyn Rng, path: &[Platform], jump: usize) -> Option<Obstacle> {
+        let (from, to) = (&path[jump - 1], &path[jump]);
+        let ((ax, ay), (bx, by)) = (from.area.centre(), to.area.centre());
+        let w = rng.range(MIN_OBSTACLE / 16, MAX_OBSTACLE / 16) * 16;
+        let h = rng.range(MIN_OBSTACLE / 16, MAX_OBSTACLE / 16) * 16;
+        let mut aside = || (rng.next_f64() * 2.0 - 1.0) * MAX_OBSTACLE as f64;
+        let area = Rect::centred((ax + bx) / 2.0 + aside(), (ay + by) / 2.0 + aside(), w, h);
+        // If a higher block is close enough to land on top of it, it goes up to the ceiling
+        let mut top = from.top.max(to.top) + OBSTACLE_HEIGHT;
+        if path.iter().chain([&self.end]).any(|block| self.reachable(block, &Platform { area, top, ..self.end })) {
+            top = self.sky_bottom;
+        }
+        let obstacle = Obstacle { area, bottom: from.top.min(to.top) - WALL_THICKNESS, top };
+
+        // More than just touching the line from middle to middle
+        let blocks = area.grown(self.rules.player_width / 2 - OBSTACLE_OVERLAP);
+        let in_the_way = sweep_hits(&Rect::point(ax as i32, ay as i32), &Rect::point(bx as i32, by as i32), &blocks);
+
+        (in_the_way && self.room.contains(&area) && self.obstacle_is_clear(path, jump, &area) && self.line_past(from, to, &area).is_some())
+            .then_some(obstacle)
+    }
+
+    // It can't be near a block or a wall, or in the way of another jump
+    fn obstacle_is_clear(&self, path: &[Platform], jump: usize, area: &Rect) -> bool {
+        let in_a_jump = area.grown(self.rules.player_width);
+        path[0].area.gap(area) >= MIN_GAP as f64
+            && path.iter().all(|block| block.area.gap(area) >= WALL_CLEARANCE as f64)
+            && path.iter().filter_map(|block| block.wall).all(|wall| wall.area.gap(area) >= WALL_CLEARANCE as f64 && wall.way_round.gap(area) > 0.0)
+            && path.iter().filter_map(|block| block.obstacle).all(|other| other.area.gap(area) >= self.rules.player_width as f64)
+            && path.windows(2).enumerate().all(|(i, pair)| i + 1 == jump || !sweep_hits(&pair[0].area, &pair[1].area, &in_a_jump))
+    }
+
+    // A straight jump from the edge of one block to the edge of the other that misses the obstacle
+    fn line_past(&self, from: &Platform, to: &Platform, obstacle: &Rect) -> Option<((i32, i32), (i32, i32))> {
+        // Run-ups can be short here, and players speed up slower in the Vanilla mode of CS2 KZ
+        let slowest = JumpRules { accelerate: self.rules.accelerate.min(JumpRules::cs2().accelerate), ..*self.rules };
+        let in_a_line = obstacle.grown(self.rules.player_width / 2 + OBSTACLE_MARGIN);
+        let ends = to.area.edge();
+        from.area.edge().into_iter().flat_map(|start| ends.iter().map(move |&end| (start, end))).find(|&(start, end)| {
+            let (dx, dy) = ((end.0 - start.0) as f64, (end.1 - start.1) as f64);
+            let gap = (dx * dx + dy * dy).sqrt();
+            let speed = run_up_speed(&slowest, from.area.runway(start, (dx / gap, dy / gap)));
+            gap <= GAP_SAFETY * max_gap(self.rules, to.top - from.top, speed) && !sweep_hits(&Rect::point(start.0, start.1), &Rect::point(end.0, end.1), &in_a_line)
+        })
     }
 
     // Never the first jump, one of the last two, or two in a row
@@ -254,7 +357,7 @@ impl<'a> Course<'a> {
 
             for _ in 0..DIRECTIONS_PER_SIZE {
                 let area = place(&from.area, w, h, direction_towards(rng, towards_end), gap);
-                let block = Platform { area, top, speed, wall: None };
+                let block = Platform { area, top, speed, wall: None, obstacle: None };
                 if self.fits(path, &block, jumps_after) && self.keeps_pace(from, &block, jumps_after, walls_after) && self.walls_are_clear(&[path, &[block]].concat()) {
                     return Some(block);
                 }
@@ -291,7 +394,7 @@ impl<'a> Course<'a> {
             };
 
             let speed = run_up_speed(self.rules, area.w().min(h) as f64);
-            let block = Platform { area, top, speed, wall: Some(wall) };
+            let block = Platform { area, top, speed, wall: Some(wall), obstacle: None };
             if self.room.contains(&wall.way_round) && self.fits(path, &block, jumps_after) && self.walls_are_clear(&[path, &[block]].concat()) {
                 return Some(block);
             }
@@ -384,24 +487,28 @@ mod tests {
     use crate::map_il_generator::{MapGenerator};
     use crate::jump_generators::jump_generator::MapRules;
     use crate::rng::SplitMix64;
-    use crate::settings::{GameType, InputFlags, InputSettings, MapType};
+    use crate::settings::{InputFlags, InputSettings, MapType};
 
     const SEEDS: u64 = 100;
 
-    fn segment(length: Length) -> Segment {
-        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
+    fn segment(game_type: GameType, length: Length) -> Segment {
+        let settings = InputSettings::new(game_type, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let start = SegmentPoint { x: -1, y: -1, z: -1 };
-        MapGenerator::new(settings, 0, String::from("123")).generate_segment(&mut MapIL::default(), start, WanderGenerator.room(length), 0)
+        MapGenerator::new(settings, 0, String::from("123")).generate_segment(&mut MapIL::default(), start, WanderGenerator.room(game_type, length), 0)
+    }
+
+    fn every_room() -> impl Iterator<Item = (GameType, Length)> {
+        GameType::ALL.into_iter().flat_map(|game_type| Length::ALL.map(|length| (game_type, length)))
     }
 
     // Checks paths through rooms of every length, with every game's rules
     fn check_paths(check: impl Fn(&Segment, &Course, &[Platform]) + Sync) {
         std::thread::scope(|scope| {
-            for (length, rules, paths) in PATHS.iter() {
+            for (game_type, length, paths) in PATHS.iter() {
                 let check = &check;
                 scope.spawn(move || {
-                    let room = segment(*length);
-                    let course = Course::new(&room, rules);
+                    let (room, rules) = (segment(*game_type, *length), JumpRules::for_game(*game_type));
+                    let course = Course::new(&room, &rules);
                     paths.iter().for_each(|path| check(&room, &course, path));
                 });
             }
@@ -409,23 +516,22 @@ mod tests {
     }
 
     // Made once for all the tests, because it's the slow part
-    static PATHS: LazyLock<Vec<(Length, JumpRules, Vec<Vec<Platform>>)>> = LazyLock::new(|| {
-        let make_paths = |length: Length, rules: JumpRules, seeds: std::ops::Range<u64>| -> Vec<Vec<Platform>> {
-            let room = segment(length);
+    static PATHS: LazyLock<Vec<(GameType, Length, Vec<Vec<Platform>>)>> = LazyLock::new(|| {
+        let make_paths = |game_type: GameType, length: Length, seeds: std::ops::Range<u64>| -> Vec<Vec<Platform>> {
+            let (room, rules) = (segment(game_type, length), JumpRules::for_game(game_type));
             let course = Course::new(&room, &rules);
             seeds.map(|seed| {
                 let mut rng = SplitMix64::new(seed);
-                (0..ATTEMPTS).find_map(|_| course.wander(&mut rng)).unwrap_or_else(|| panic!("no path for {length:?}, seed {seed}"))
+                (0..ATTEMPTS).find_map(|_| course.wander(&mut rng)).unwrap_or_else(|| panic!("no path for {game_type:?}, {length:?}, seed {seed}"))
             }).collect()
         };
         std::thread::scope(|scope| {
             let make_paths = &make_paths;
-            let every_game = |length| [JumpRules::cs16(), JumpRules::cs2(), JumpRules::cs2kz()].map(|rules| (length, rules));
-            let makers: Vec<_> = Length::ALL.into_iter().flat_map(every_game).map(|(length, rules)| {
-                let parts: Vec<_> = (0..SEEDS).step_by(25).map(|first| scope.spawn(move || make_paths(length, rules, first..first + 25))).collect();
-                (length, rules, parts)
+            let makers: Vec<_> = every_room().map(|(game_type, length)| {
+                let parts: Vec<_> = (0..SEEDS).step_by(25).map(|first| scope.spawn(move || make_paths(game_type, length, first..first + 25))).collect();
+                (game_type, length, parts)
             }).collect();
-            makers.into_iter().map(|(length, rules, parts)| (length, rules, parts.into_iter().flat_map(|part| part.join().unwrap()).collect())).collect()
+            makers.into_iter().map(|(game_type, length, parts)| (game_type, length, parts.into_iter().flat_map(|part| part.join().unwrap()).collect())).collect()
         })
     });
 
@@ -525,6 +631,81 @@ mod tests {
     }
 
     #[test]
+    fn jumps_with_an_obstacle_have_a_line_past_it() {
+        let vanilla = JumpRules::cs2();
+        check_paths(|_, course, path| {
+            let half = course.rules.player_width as f64 / 2.0;
+            assert!(path.iter().any(|block| block.obstacle.is_some()));
+            for (i, obstacle) in obstacles(path) {
+                let (from, to) = (&path[i - 1], &path[i]);
+                assert!(to.wall.is_none() && i > 1 && i < path.len() - 1);
+                assert!(hits((from.area.centre(), to.area.centre()), half, &obstacle.area), "the obstacle of jump {i} isn't in the way");
+
+                let ((ax, ay), (bx, by)) = course.line_past(from, to, &obstacle.area).unwrap();
+                let (start, end) = ((ax as f64, ay as f64), (bx as f64, by as f64));
+                assert!(spans(&from.area, start) && spans(&to.area, end));
+                assert!(!hits((start, end), half, &obstacle.area), "the line past the obstacle of jump {i} isn't free");
+
+                let (dx, dy) = (end.0 - start.0, end.1 - start.1);
+                let gap = (dx * dx + dy * dy).sqrt();
+                let runway = from.area.runway((ax, ay), (dx / gap, dy / gap));
+                let rise = (to.top - from.top) as f64;
+                assert!(jump_lands(course.rules, gap, runway, rise), "jump {i} can't be made past its obstacle");
+                // Players of CS2 KZ maps can switch to the Vanilla mode
+                assert!(*course.rules != JumpRules::cs2kz() || jump_lands(&vanilla, gap, runway, rise), "jump {i} can't be made in the Vanilla mode");
+            }
+        });
+    }
+
+    #[test]
+    fn nobody_gets_onto_or_over_an_obstacle() {
+        check_paths(|seg, course, path| {
+            let rules = course.rules;
+            let sky = seg.origin.z + seg.size.d - WALL_THICKNESS;
+            let duck_jump = rules.jump_height() + rules.duck_jump_bonus() as f64;
+            for (i, obstacle) in obstacles(path) {
+                assert!(obstacle.top <= sky && obstacle.bottom < path[i - 1].top.min(path[i].top));
+                assert!((obstacle.top - path[i - 1].top.max(path[i].top)) as f64 > duck_jump);
+                for block in path {
+                    let reach = max_gap(rules, obstacle.top - block.top - rules.duck_jump_bonus(), rules.max_speed);
+                    assert!(obstacle.top == sky || block.area.gap(&obstacle.area) > reach, "someone can land on the obstacle of jump {i}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn obstacles_are_only_in_the_way_of_their_own_jump() {
+        check_paths(|_, course, path| {
+            let half = course.rules.player_width as f64 / 2.0;
+            for (i, obstacle) in obstacles(path) {
+                assert!(course.room.contains(&obstacle.area));
+                for (k, block) in path.iter().enumerate() {
+                    assert!(block.area.gap(&obstacle.area) >= WALL_CLEARANCE as f64);
+                    if k > 0 && k != i {
+                        let mut lines = straight_lines(path[k - 1].area, block.area);
+                        assert!(!lines.any(|line| hits(line, half, &obstacle.area)), "the obstacle of jump {i} is in the way of jump {k}");
+                    }
+                    if let Some(wall) = block.wall {
+                        assert!(wall.area.gap(&obstacle.area) >= WALL_CLEARANCE as f64 && wall.way_round.gap(&obstacle.area) > 0.0);
+                    }
+                    if let Some(other) = block.obstacle.filter(|_| k != i) {
+                        assert!(other.area.gap(&obstacle.area) >= course.rules.player_width as f64);
+                    }
+                }
+            }
+        });
+    }
+
+    fn obstacles(path: &[Platform]) -> impl Iterator<Item = (usize, Obstacle)> {
+        path.iter().enumerate().filter_map(|(i, block)| Some((i, block.obstacle?)))
+    }
+
+    fn spans(area: &Rect, (x, y): Spot) -> bool {
+        (area.x0 as f64..=area.x1 as f64).contains(&x) && (area.y0 as f64..=area.y1 as f64).contains(&y)
+    }
+
+    #[test]
     fn there_is_no_other_way_past_a_wall() {
         check_paths(|seg, course, path| {
             let rules = course.rules;
@@ -554,8 +735,8 @@ mod tests {
 
     #[test]
     fn the_walls_are_in_the_map() {
-        for (length, jump_rules) in Length::ALL.into_iter().flat_map(|length| [JumpRules::cs16(), JumpRules::cs2(), JumpRules::cs2kz()].map(|rules| (length, rules))) {
-            let seg = segment(length);
+        for (game_type, length) in every_room() {
+            let (seg, jump_rules) = (segment(game_type, length), JumpRules::for_game(game_type));
             let mut map_il = MapIL::default();
             let mut ctx = JumpContext {
                 rng: &mut SplitMix64::new(1),
@@ -569,6 +750,8 @@ mod tests {
 
             let is_wall = |block: &Block| block.block_type == BlockType::Wall;
             let walls: Vec<usize> = (0..map_il.jump_blocks.len()).filter(|&i| is_wall(&map_il.jump_blocks[i])).collect();
+            let obstacles = map_il.jump_blocks.iter().filter(|block| block.block_type == BlockType::Structure).count();
+            assert!((1..=map_il.jump_blocks.len() / JUMPS_PER_OBSTACLE).contains(&obstacles));
             let course = Course::new(&seg, &jump_rules);
             assert!((course.min_walls..=course.max_walls).contains(&(walls.len() as i32)));
             for at in walls {
@@ -619,10 +802,13 @@ mod tests {
         };
         let runway = if from_floor { 1000.0 } else { back(dx, ax, a.area.x0, a.area.x1).min(back(dy, ay, a.area.y0, a.area.y1)) };
 
+        jump_lands(rules, gap, runway, (b.top - a.top) as f64)
+    }
+
+    fn jump_lands(rules: &JumpRules, gap: f64, runway: f64, rise: f64) -> bool {
         let tick = 1.0 / rules.tick_rate;
         let (mut at, speed) = run_up(rules, runway);
 
-        let rise = (b.top - a.top) as f64;
         let (mut height, mut climb) = (0.0, rules.jump_speed - rules.gravity * tick / 2.0);
         loop {
             let (height_before, at_before) = (height, at);

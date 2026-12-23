@@ -34,7 +34,6 @@ impl MapGenerator {
 
         self.generate_starting_text(ctx, segment);
         if self.settings.has_flag(InputFlags::Timer) {
-            ctx.map_il.timer_clock = Some(IntraSegmentPoint{x: 224, y: 2 * SEGMENT_UNIT - WALL_THICKNESS * 2, z: 56}.convert(segment));
             ctx.map_il.timer_start = Some(IntraSegmentPoint{x: 168, y: 440, z: 56}.convert(segment));
             if self.settings.game_type == GameType::CS16 {
                 ctx.map_il.jump_blocks.push(Block {
@@ -80,7 +79,7 @@ impl MapGenerator {
             self.settings_b64.clone(),
             format!("Seed: {}", self.seed),
             format!("Version: {}", self.version),
-            format!("Segments: {}", self.settings.segments),
+            format!("Jump segments: {}", self.settings.jump_segments),
             format!("Length: {:?}", self.settings.length),
             format!("Game: {:?}", self.settings.game_type),
             "Flags:".to_string(),

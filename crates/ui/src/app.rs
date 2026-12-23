@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eframe::egui;
 use kz_randomizer_core::pipeline::{build_map, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
 use kz_randomizer_core::progress::Progress;
-use kz_randomizer_core::settings::{GameType, InputFlags, InputSettings, Length, MapType, VERSION};
+use kz_randomizer_core::settings::{GameType, InputFlags, InputSettings, Length, MapType, MIN_JUMP_SEGMENTS, VERSION};
 
 use crate::{hammer, steam};
 
@@ -35,7 +35,7 @@ impl LauncherApp {
     pub fn new(ctx: &egui::Context, icon: &egui::IconData) -> Self {
         steam::apply_style(ctx);
         let logo = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
-        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 3, 1 << InputFlags::EmbedTextures as u32).unwrap();
+        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 2, 1 << InputFlags::EmbedTextures as u32).unwrap();
         LauncherApp {
             settings,
             settings_text: settings.to_base64(),
@@ -83,9 +83,9 @@ impl LauncherApp {
         });
         ui.end_row();
 
-        ui.label("Segments");
-        let (fewest, most) = (self.settings.game_type.min_segments().max(1), self.settings.game_type.max_segments(self.settings.length));
-        ui.add(egui::Slider::new(&mut self.settings.segments, fewest..=most));
+        ui.label("Jump segments");
+        let most = self.settings.game_type.max_jump_segments(self.settings.length);
+        ui.add(egui::Slider::new(&mut self.settings.jump_segments, MIN_JUMP_SEGMENTS..=most));
         ui.end_row();
 
         ui.label("Length");

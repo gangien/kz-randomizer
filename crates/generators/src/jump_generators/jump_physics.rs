@@ -95,6 +95,10 @@ impl Rect {
         Rect { x0, y0, x1: x0 + w, y1: y0 + h }
     }
 
+    pub fn point(x: i32, y: i32) -> Rect {
+        Rect { x0: x, y0: y, x1: x, y1: y }
+    }
+
     pub fn w(&self) -> i32 { self.x1 - self.x0 }
     pub fn h(&self) -> i32 { self.y1 - self.y0 }
 
@@ -116,6 +120,22 @@ impl Rect {
 
     pub fn contains(&self, other: &Rect) -> bool {
         other.x0 >= self.x0 && other.x1 <= self.x1 && other.y0 >= self.y0 && other.y1 <= self.y1
+    }
+
+    // Points along the edge, a quarter of a side apart
+    pub fn edge(&self) -> Vec<(i32, i32)> {
+        (0..4).flat_map(|i| {
+            let (x, y) = (self.w() * i / 4, self.h() * i / 4);
+            [(self.x0 + x, self.y0), (self.x1, self.y0 + y), (self.x1 - x, self.y1), (self.x0, self.y1 - y)]
+        }).collect()
+    }
+
+    // How far you can run in this direction before you're at this point
+    pub fn runway(&self, (x, y): (i32, i32), (dx, dy): (f64, f64)) -> f64 {
+        let back = |d: f64, at: i32, low: i32, high: i32| {
+            if d > 0.0 { (at - low) as f64 / d } else if d < 0.0 { (high - at) as f64 / -d } else { f64::INFINITY }
+        };
+        back(dx, x, self.x0, self.x1).min(back(dy, y, self.y0, self.y1))
     }
 
     pub fn grown(&self, by: i32) -> Rect {

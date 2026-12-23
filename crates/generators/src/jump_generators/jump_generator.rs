@@ -168,7 +168,7 @@ pub trait JumpGenerator {
     }
 
     // The size of the room it needs
-    fn room(&self, length: Length) -> SegmentDimension;
+    fn room(&self, game_type: GameType, length: Length) -> SegmentDimension;
 
     // Fills the room, and returns where the teleporter to the next one goes
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String>;

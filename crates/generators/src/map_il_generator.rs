@@ -111,7 +111,7 @@ impl MapGenerator {
     }
 
     fn jump_segment_count(&self) -> usize {
-        (self.settings.segments as usize).saturating_sub(1)
+        self.settings.jump_segments as usize
     }
 
     fn next_start_name(&self, segment_index: usize) -> String {
@@ -211,7 +211,7 @@ mod tests {
     }
 
     fn with_context<T>(game_type: GameType, jump_rules: JumpRules, map_rules: MapRules, make: impl FnOnce(&MapGenerator, &mut JumpContext) -> T) -> T {
-        let settings = InputSettings::new(game_type, MapType::Simple, 0, 2, 1 << InputFlags::EmbedTextures as u32).unwrap();
+        let settings = InputSettings::new(game_type, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let mut ctx = JumpContext {
             rng: &mut SplitMix64::new(1),
             map_il: &mut MapIL::default(),
@@ -235,15 +235,16 @@ mod tests {
     fn a_room_without_a_makeable_path_is_an_error() {
         let slow = JumpRules { max_speed: 20.0, ..JumpRules::cs16() };
         let error = with_context(GameType::CS16, slow, MapRules::cs16(), |generator, ctx| {
-            let room = generator.generate_segment(ctx.map_il, SegmentPoint { x: 0, y: 0, z: 0 }, WanderGenerator.room(Length::Medium), ctx.segment_index);
+            let room = generator.generate_segment(ctx.map_il, SegmentPoint { x: 0, y: 0, z: 0 }, WanderGenerator.room(GameType::CS16, Length::Medium), ctx.segment_index);
             WanderGenerator.generate_jumps(ctx, room).err()
         });
         assert_eq!(error, Some("WanderGenerator found no makeable path for room 3".to_string()));
     }
 
-    fn map_for(game_type: GameType, seed: u64) -> MapIL {
+    fn map_for(game_type: GameType, length: Length, seed: u64) -> MapIL {
         let flags = 1 << InputFlags::EmbedTextures as u32 | 1 << InputFlags::LJRoom as u32;
-        let settings = InputSettings::new(game_type, MapType::Simple, 0, 2, flags).unwrap();
+        let mut settings = InputSettings::new(game_type, MapType::Simple, 0, 1, flags).unwrap();
+        settings.set_length(length);
         MapGenerator::new(settings, seed, settings.to_base64()).generate_map().unwrap()
     }
 
@@ -252,9 +253,30 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_is_with_the_button_that_stops_it() {
+        let flags = 1 << InputFlags::EmbedTextures as u32 | 1 << InputFlags::Timer as u32;
+        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, flags).unwrap();
+        let map_il = MapGenerator::new(settings, 1, settings.to_base64()).generate_map().unwrap();
+        let (clock, start, end) = (map_il.timer_clock.unwrap(), map_il.timer_start.unwrap(), map_il.timer_end.unwrap());
+
+        // The button is 32 high, and the clock starts 16 above its point
+        assert_eq!((clock.x, clock.y), (end.x, end.y));
+        assert!(clock.z + 16 >= end.z + 32);
+
+        let room_of = |point: Point| {
+            let floor = |b: &&Block| b.block_type == BlockType::Floor && (b.origin.x..=b.origin.x + b.size.w).contains(&point.x)
+                && (b.origin.y..=b.origin.y + b.size.h).contains(&point.y) && (b.origin.z..b.origin.z + SEGMENT_UNIT).contains(&point.z);
+            map_il.blocks.iter().find(floor).map(|b| b.group_id.clone())
+        };
+        assert_eq!(room_of(clock), Some((SegmentIndex::End as usize).to_string()));
+        assert_eq!(room_of(end), room_of(clock));
+        assert_eq!(room_of(start), Some((SegmentIndex::Start as usize).to_string()));
+    }
+
+    #[test]
     fn only_cs2kz_maps_have_timer_zones() {
         for game_type in GameType::ALL {
-            let map_il = map_for(game_type, 1);
+            let map_il = map_for(game_type, Length::Medium, 1);
             let has_all = map_il.start_zone.is_some() && map_il.end_zone.is_some()
                 && destination(&map_il, "timer_start").is_some() && destination(&map_il, "timer_jumpstat_area").is_some();
             let has_any = map_il.start_zone.is_some() || map_il.end_zone.is_some()
@@ -266,7 +288,7 @@ mod tests {
     #[test]
     fn players_arrive_in_the_timer_zones() {
         for seed in 0..300 {
-            let map_il = map_for(GameType::CS2KZ, seed);
+            let map_il = map_for(GameType::CS2KZ, Length::ALL[seed as usize % 4], seed);
             let (start_zone, end_zone) = (map_il.start_zone.as_ref().unwrap(), map_il.end_zone.as_ref().unwrap());
             let (start, end) = (destination(&map_il, "seg0_start").unwrap(), destination(&map_il, END_START).unwrap());
             assert_eq!(destination(&map_il, "timer_start"), Some(start));
