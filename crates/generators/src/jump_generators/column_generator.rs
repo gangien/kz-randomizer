@@ -13,6 +13,10 @@ const STEP_UP: i32 = WALL_THICKNESS;
 pub struct ColumnGenerator;
 
 impl JumpGenerator for ColumnGenerator {
+    fn name(&self) -> &'static str {
+        "Column"
+    }
+
     fn room(&self, _game_type: GameType, _length: Length) -> SegmentDimension {
         let segDim = SegmentDimension { w: 1, h: 1, d: 1 }.mul(_length as i32 + 1);
         let dim = Dimension::from(segDim);

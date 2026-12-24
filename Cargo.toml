@@ -3,5 +3,12 @@ resolver = "3"
 members = ["crates/map_il", "crates/generators", "crates/targets", "crates/core", "crates/cli", "crates/ui"]
 
 [workspace.package]
-version = "0.1.7"
+version = "0.1.8"
 edition = "2024"
+
+# The generators' tests make thousands of rooms, which takes minutes without this
+[profile.test.package.kz-generators]
+opt-level = 2
+
+[profile.test.package.kz-map-il]
+opt-level = 2

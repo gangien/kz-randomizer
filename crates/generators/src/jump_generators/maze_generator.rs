@@ -5,6 +5,10 @@ use super::jump_generator::{JumpContext, JumpGenerator};
 pub struct MazeGenerator;
 
 impl JumpGenerator for MazeGenerator {
+    fn name(&self) -> &'static str {
+        "Maze"
+    }
+
     // TODO depend on the length
     fn room(&self, _game_type: GameType, _length: Length) -> SegmentDimension {
         SegmentDimension { w: 1, h: 4, d: 1 }

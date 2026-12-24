@@ -49,6 +49,10 @@ const ATTEMPTS: usize = 1000;
 pub struct WanderGenerator;
 
 impl JumpGenerator for WanderGenerator {
+    fn name(&self) -> &'static str {
+        "Wander"
+    }
+
     fn room(&self, game_type: GameType, length: Length) -> SegmentDimension {
         let h = match length {
             // Jumps are lower in CS 1.6, so it needs more blocks to get to the top, and they don't fit in 2

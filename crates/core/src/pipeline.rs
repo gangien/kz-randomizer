@@ -126,6 +126,7 @@ mod tests {
 
     use super::{build_for, generate, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
     use kz_generators::map_il_generator::MapGenerator;
+    use kz_generators::segment::SegmentIndex;
     use kz_generators::settings::{GameType, InputFlags, InputSettings, Length, MapType, MAX_JUMP_SEGMENTS, MIN_JUMP_SEGMENTS, VERSION};
     use kz_map_il::map_il::MapIL;
     use kz_targets::build_dir::BuildDir;
@@ -280,9 +281,9 @@ mod tests {
     #[test]
     fn a_seed_keeps_giving_the_same_map() {
         let saved_maps = [
-            (GameType::CS16, 0xb595c7f2458c7684),
-            (GameType::CS2KZ, 0x67fab7f171e609f),
-            (GameType::CS2Vanilla, 0xb021929b3857d106),
+            (GameType::CS16, 0x9ad1286726f96d47),
+            (GameType::CS2KZ, 0x8db5c38872ab031a),
+            (GameType::CS2Vanilla, 0x9df231800cb6392c),
         ];
         for (game_type, saved) in saved_maps {
             let map_il = generate_without_version(&request(game_type, 2, every_flag(), 1234));
@@ -307,9 +308,17 @@ mod tests {
     #[test]
     fn every_ladder_is_written_on_its_own() {
         let flags = FEWEST_FLAGS | 1 << InputFlags::LadderRoom as u32;
-        for (flags, ladders) in [(FEWEST_FLAGS, 0), (flags, 10)] {
+        for (flags, in_ladder_room) in [(FEWEST_FLAGS, 0), (flags, 10)] {
+            // Jump rooms can also have ladders
+            let ladders_in = |map_il: &MapIL| {
+                let ladder_room = (SegmentIndex::Ladder as usize).to_string();
+                assert_eq!(map_il.ladders.iter().filter(|ladder| ladder.block.group_id == ladder_room).count(), in_ladder_room);
+                map_il.ladders.len()
+            };
+            let map_il = generate(&request(GameType::CS16, 1, flags, 1)).unwrap();
+            let ladders = ladders_in(&map_il);
             let mut map = vec![];
-            goldsrc::write_map(&mut map, &generate(&request(GameType::CS16, 1, flags, 1)).unwrap()).unwrap();
+            goldsrc::write_map(&mut map, &map_il).unwrap();
             let map = String::from_utf8(map).unwrap();
             let entities: Vec<&str> = map.split("\"classname\"").filter(|entity| entity.starts_with(" \"func_ladder\"")).collect();
             assert_eq!(entities.len(), ladders);
@@ -317,8 +326,10 @@ mod tests {
             assert_eq!(map.matches(" KZ_LADDER ").count(), ladders);
 
             for game_type in [GameType::CS2KZ, GameType::CS2Vanilla] {
+                let map_il = generate(&request(game_type, 1, flags, 1)).unwrap();
+                let ladders = ladders_in(&map_il);
                 let mut map = vec![];
-                source2::write_vmap(&mut map, &generate(&request(game_type, 1, flags, 1)).unwrap()).unwrap();
+                source2::write_vmap(&mut map, &map_il).unwrap();
                 let uses = String::from_utf8(map).unwrap().matches("toolsinvisibleladder.vmat").count();
                 assert_eq!(uses, if ladders == 0 { 0 } else { ladders + 1 });
             }

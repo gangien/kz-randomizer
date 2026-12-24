@@ -60,13 +60,16 @@ impl MapGenerator {
             segment_index: SegmentIndex::Start as usize,
         };
 
-        self.generate_start_segment(&mut ctx)?;
+        let start_segment = self.generate_start_segment(&mut ctx)?;
+        let mut algorithms = vec![];
         for i in 0..self.jump_segment_count() {
             ctx.segment_index = SegmentIndex::Jump as usize + i;
             // TODO find an available starting index
-            let segment = self.generate_jump_segment(&mut ctx)?;
+            let (segment, algorithm) = self.generate_jump_segment(&mut ctx)?;
             ctx.segments.push(segment);
+            algorithms.push(algorithm);
         }
+        self.generate_algorithm_list(&mut ctx, start_segment, &algorithms);
         let segment = self.generate_end_segment(&mut ctx)?;
         ctx.segments.push(segment);
 
@@ -201,9 +204,11 @@ fn timer_zone(arrival: Point, side: i32, height: i32, segment_index: usize) -> B
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::jump_generators::ALL;
     use crate::jump_generators::jump_generator::JumpGenerator;
     use crate::jump_generators::wander_generator::WanderGenerator;
     use crate::settings::{GameType, InputFlags, Length, MapType};
+    use kz_map_il::map_il::Direction;
 
     // Runs `make` on an empty map
     pub fn with_game<T>(game_type: GameType, make: impl FnOnce(&MapGenerator, &mut JumpContext) -> T) -> T {
@@ -250,6 +255,44 @@ mod tests {
 
     fn destination(map_il: &MapIL, name: &str) -> Option<Point> {
         map_il.teleport_destination.iter().find(|d| d.name == name).map(|d| d.origin)
+    }
+
+    #[test]
+    fn the_start_room_lists_the_algorithm_of_every_jump_room() {
+        for (game_type, length) in GameType::ALL.into_iter().flat_map(|game_type| Length::ALL.map(|length| (game_type, length))) {
+            for (jump_segments, seed) in [(1, 0), (game_type.max_jump_segments(length), 1)] {
+                let flags = InputFlags::ALL.iter().map(|flag| 1 << *flag as u32).sum();
+                let mut settings = InputSettings::new(game_type, MapType::Simple, 0, jump_segments, flags).unwrap();
+                settings.set_length(length);
+                let map_il = MapGenerator::new(settings, seed, settings.to_base64()).generate_map().unwrap();
+
+                // Every line that faces west, read from north to south. Letters that aren't next to each other are on lines of their own.
+                let start_room = (SegmentIndex::Start as usize).to_string();
+                let mut lines: Vec<(Point, String)> = vec![];
+                for text in map_il.text_blocks.iter().filter(|t| t.group_id == start_room && t.directions == HashSet::from([Direction::West])) {
+                    match lines.last_mut() {
+                        Some((end, line)) if *end - Point { x: 0, y: text.size.h, z: 0 } == text.origin => {
+                            *end = text.origin;
+                            line.push(text.character);
+                        }
+                        _ => lines.push((text.origin, text.character.to_string())),
+                    }
+                }
+                let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
+                assert_eq!((lines[0].as_str(), lines.len()), ("Algorithm per section:", jump_segments as usize + 1));
+
+                for (i, line) in lines[1..].iter().enumerate() {
+                    let name = line.strip_prefix(&format!("{}: ", i + 1)).unwrap();
+                    let generator = ALL.iter().find(|generator| generator.name() == name).unwrap();
+                    let floor = map_il.blocks.iter().find(|b| b.block_type == BlockType::Floor && b.group_id == i.to_string()).unwrap();
+                    let room = Dimension::from(generator.room(game_type, length));
+                    assert_eq!((floor.size.w, floor.size.h), (room.w - WALL_THICKNESS * 2, room.h - WALL_THICKNESS * 2), "{line}");
+                }
+
+                let places: HashSet<(i32, i32, i32)> = map_il.text_blocks.iter().map(|text| (text.origin.x, text.origin.y, text.origin.z)).collect();
+                assert_eq!(places.len(), map_il.text_blocks.len(), "two letters are in the same place");
+            }
+        }
     }
 
     #[test]

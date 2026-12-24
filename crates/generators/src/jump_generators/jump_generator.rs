@@ -163,6 +163,9 @@ impl JumpContext<'_> {
 }
 
 pub trait JumpGenerator {
+    // What the start room calls it
+    fn name(&self) -> &'static str;
+
     // The games it can make rooms for
     fn game_types(&self) -> &'static [GameType] {
         &GameType::ALL

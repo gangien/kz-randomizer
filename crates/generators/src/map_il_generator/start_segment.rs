@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use kz_map_il::geometry::{Dimension, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE, WALL_THICKNESS};
 use kz_map_il::map_il::{Block, BlockType, Direction, SpawnPoint, TeleportDestination};
 use crate::jump_generators::jump_generator::JumpContext;
 use crate::segment::{start_name, IntraSegmentPoint, Segment, SegmentDimension, SegmentIndex, SegmentPoint, SEGMENT_UNIT};
@@ -8,6 +8,9 @@ use super::ladder_segment::LADDER_START;
 use super::long_jump_segment::LJ_START;
 use super::strafe_segment::STRAFE_START;
 use super::MapGenerator;
+
+// More than this many lines go in a second column
+const ALGORITHM_ROWS: usize = 13;
 
 impl MapGenerator {
     pub fn generate_start_segment(&self, ctx: &mut JumpContext) -> Result<Segment, String> {
@@ -61,6 +64,24 @@ impl MapGenerator {
             ctx.add_teleporter(segment, IntraSegmentPoint{x: 224, y: 700, z: 0}, LADDER_START.to_string(), "Ladder".to_string())
         }
         Ok(segment)
+    }
+
+    // Which generator made each jump room, numbered in the order they're played. It's on the wall across from the credits.
+    pub fn generate_algorithm_list(&self, ctx: &mut JumpContext, start_segment: Segment, algorithms: &[&str]) {
+        ctx.segment_index = start_segment.index;
+        let lines: Vec<String> = algorithms.iter().enumerate().map(|(i, name)| format!("{}: {name}", i + 1)).collect();
+        let longest = lines.iter().map(|line| line.chars().count()).max().unwrap_or(0) as i32;
+        let column_width = (longest + 2) * TEXT_BLOCK_SIDE;
+        let rows = lines.len().min(ALGORITHM_ROWS) as i32;
+
+        let wall = SEGMENT_UNIT - WALL_THICKNESS * 2 - TEXT_BLOCK_SIDE;
+        let title = IntraSegmentPoint{x: wall, y: SEGMENT_UNIT - WALL_THICKNESS, z: WALL_THICKNESS + rows * TEXT_BLOCK_SIDE}.convert(start_segment);
+        ctx.generate_text_blocks(title, "Algorithm per section:".to_string(), Direction::South, HashSet::from([Direction::West]));
+        for (i, line) in lines.into_iter().enumerate() {
+            let (column, row) = ((i / ALGORITHM_ROWS) as i32, (i % ALGORITHM_ROWS) as i32);
+            let origin = title - Point { x: 0, y: column * column_width, z: (row + 1) * TEXT_BLOCK_SIDE };
+            ctx.generate_text_blocks(origin, line, Direction::South, HashSet::from([Direction::West]));
+        }
     }
 
     fn generate_starting_text(&self, ctx: &mut JumpContext, segment: Segment) {
