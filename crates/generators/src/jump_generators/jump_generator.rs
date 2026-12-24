@@ -192,6 +192,16 @@ pub trait JumpGenerator {
         (segment.player_start, ZONE_SIDE)
     }
 
+    // If the floor sends players back to the start, except where they need it to get to the first platform
+    fn floor_teleports(&self) -> bool {
+        true
+    }
+
+    // The platform that players get onto from the floor, out of the blocks of the room. None if they start above the floor.
+    fn first_platform<'a>(&self, blocks: &'a [Block]) -> Option<&'a Block> {
+        blocks.first()
+    }
+
     // Fills the room, and returns where the teleporter to the next one goes
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String>;
 }

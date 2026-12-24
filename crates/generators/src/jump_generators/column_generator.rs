@@ -33,6 +33,11 @@ impl JumpGenerator for ColumnGenerator {
         (Point { z: segment.player_start.z, ..middle }, CELL)
     }
 
+    // Every column is higher than the one before it
+    fn first_platform<'a>(&self, blocks: &'a [Block]) -> Option<&'a Block> {
+        blocks.iter().min_by_key(|column| column.size.d)
+    }
+
     fn generate_jumps(&self, _ctx: &mut JumpContext, _segment: Segment) -> Result<IntraSegmentPoint, String> {
         let dim = Dimension::from(_segment.segment_dimension);
         let mut end: IntraSegmentPoint = IntraSegmentPoint{x: 0, y: 0, z: 0};
@@ -102,6 +107,6 @@ impl ColumnGenerator {
     }
 
     fn get_step_up(ctx: &mut JumpContext) -> i32 {
-        STEP_UP / (1 + ctx.rng.weighted(&[50, 50, 50,50]) as i32)
+        STEP_UP - (ctx.rng.weighted(&[50, 30, 20,10, 5]) as i32 * 8)
     }
 }

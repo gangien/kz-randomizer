@@ -6,7 +6,6 @@
 "_generator" "J.A.C.K. 1.1.1064 (vpHalfLife)"
 "MaxRange" "4096"
 "mapversion" "220"
-"wad" "\program files (x86)\steam\steamapps\common\half-life\cstrike\cstrike.wad;\users\gangi\documents\kzrandomizer\kz_randomizer.wad"
 {
 ( 296 -128 -64 ) ( 296 -126 -64 ) ( 472 -126 -64 ) WOODFLOOR01_512 [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1 
 ( 296 -126 -104 ) ( 296 -128 -104 ) ( 472 -128 -104 ) WOODFLOOR01_512 [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1 

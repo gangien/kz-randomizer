@@ -42,6 +42,10 @@ impl JumpGenerator for MazeGenerator {
         (Point { z: segment.player_start.z, ..corner.convert(segment) }, side)
     }
 
+    fn floor_teleports(&self) -> bool {
+        false
+    }
+
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String> {
         let lanes = Lanes::new(segment.segment_dimension);
         let (shortest, longest) = seconds(segment.segment_dimension);

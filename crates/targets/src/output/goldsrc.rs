@@ -241,15 +241,22 @@ fn write_spawn(w: &mut impl Write, spawn: &SpawnPoint) -> io::Result<()> {
     Ok(())
 }
 
-fn write_teleport_trigger(w: &mut impl Write, trigger: &TeleportTrigger) -> io::Result<()> {
+// All the teleporters in a room that lead to the same place are one entity, because there can't be many more of them
+fn write_teleport_trigger(w: &mut impl Write, destination: &str, blocks: &[Block]) -> io::Result<()> {
     writeln!(w, "{{")?;
     writeln!(w, r#""classname" "trigger_teleport""#)?;
-    writeln!(w, r#""target" "{}""#, trigger.destination)?;
+    writeln!(w, r#""target" "{destination}""#)?;
 
-    write_block(w, &trigger.block, 1)?;
+    for block in blocks {
+        write_block(w, block, 1)?;
+    }
     writeln!(w, r#"}}"#)?;
 
     Ok(())
+}
+
+fn teleporters_to(triggers: &[TeleportTrigger], destination: &str, group_id: &str) -> Vec<Block> {
+    triggers.iter().filter(|trigger| trigger.destination == destination && trigger.block.group_id == group_id).map(|trigger| trigger.block.clone()).collect()
 }
 
 fn write_teleport_destination(w: &mut impl Write, destination: &TeleportDestination, yaw: i32) -> io::Result<()> {
@@ -270,7 +277,7 @@ fn block_entities(map: &[u8]) -> usize {
 
 // Every block gets its own door, unless that's too many entities. Then blocks that are far from each other move together,
 // which someone only notices if another player is on one of the others at the same time.
-fn write_bhop_chains(w: &mut impl Write, chains: &[BhopChain], other_entities: usize, tall_side_scale: i32) -> io::Result<()> {
+fn write_bhop_chains(w: &mut impl Write, chains: &[BhopChain], triggers: &[TeleportTrigger], other_entities: usize, tall_side_scale: i32) -> io::Result<()> {
     let blocks: Vec<&Block> = chains.iter().flat_map(|chain| &chain.blocks).collect();
     let doors = MAX_BLOCK_ENTITIES.saturating_sub(other_entities + chains.len()).max(MIN_BHOP_DOORS).min(blocks.len());
     for door in 0..doors {
@@ -293,19 +300,14 @@ fn write_bhop_chains(w: &mut impl Write, chains: &[BhopChain], other_entities: u
     }
 
     for chain in chains {
-        writeln!(w, "{{")?;
-        writeln!(w, r#""classname" "trigger_teleport""#)?;
-        writeln!(w, r#""target" "{}""#, chain.start.name)?;
-        for block in &chain.blocks {
-            let z = block.origin.z + block.size.d - BHOP_TELEPORT_DEPTH - BHOP_TELEPORT_HEIGHT;
-            write_block(w, &Block {
-                block_type: BlockType::Trigger,
-                origin: Point { z, ..block.origin },
-                size: Dimension { d: BHOP_TELEPORT_HEIGHT, ..block.size },
-                group_id: block.group_id.clone(),
-            }, 1)?;
-        }
-        writeln!(w, "}}")?;
+        let inside_blocks = chain.blocks.iter().map(|block| Block {
+            block_type: BlockType::Trigger,
+            origin: Point { z: block.origin.z + block.size.d - BHOP_TELEPORT_DEPTH - BHOP_TELEPORT_HEIGHT, ..block.origin },
+            size: Dimension { d: BHOP_TELEPORT_HEIGHT, ..block.size },
+            group_id: block.group_id.clone(),
+        });
+        let blocks: Vec<Block> = inside_blocks.chain(teleporters_to(triggers, &chain.start.name, &chain.blocks[0].group_id)).collect();
+        write_teleport_trigger(w, &chain.start.name, &blocks)?;
         write_teleport_destination(w, &chain.start, chain.yaw)?;
     }
     Ok(())
@@ -331,7 +333,7 @@ pub fn write_map(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
     let mut contents = vec![];
     write_contents(&mut contents, map_il)?;
     w.write_all(&contents)?;
-    write_bhop_chains(w, &map_il.bhop_chains, block_entities(&contents), tall_side_scale(map_il))
+    write_bhop_chains(w, &map_il.bhop_chains, &map_il.teleport_trigger, block_entities(&contents), tall_side_scale(map_il))
 }
 
 fn write_contents(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
@@ -387,8 +389,12 @@ fn write_contents(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
         }
     }
 
-    for teleport_trigger in &map_il.teleport_trigger {
-        write_teleport_trigger(w, teleport_trigger)?;
+    let mut written: BTreeSet<(&str, &str)> = map_il.bhop_chains.iter().map(|chain| (chain.start.name.as_str(), chain.blocks[0].group_id.as_str())).collect();
+    for trigger in &map_il.teleport_trigger {
+        let (destination, group_id) = (&trigger.destination, &trigger.block.group_id);
+        if written.insert((destination, group_id)) {
+            write_teleport_trigger(w, destination, &teleporters_to(&map_il.teleport_trigger, destination, group_id))?;
+        }
     }
 
     for teleport_destination in &map_il.teleport_destination {
@@ -478,6 +484,33 @@ mod tests {
             let z = |face: &str| face.split(' ').nth(3).unwrap().parse::<i32>().unwrap();
             (z(brush[1]), z(brush[0]))
         }).collect()
+    }
+
+    #[test]
+    fn teleporters_in_a_room_to_the_same_place_are_one_entity() {
+        let trigger = |x, destination: &str, room: &str| TeleportTrigger {
+            block: Block { block_type: BlockType::Trigger, origin: Point { x, y: 0, z: 0 }, size: Dimension { w: 64, h: 64, d: 4 }, group_id: room.to_string() },
+            destination: destination.to_string(),
+        };
+        let chain = BhopChain {
+            blocks: vec![Block { block_type: BlockType::Bhop, ..trigger(500, "", "1").block }],
+            start: TeleportDestination { name: "bhop".to_string(), origin: Point::default() },
+            yaw: 0,
+        };
+        let map_il = MapIL {
+            teleport_trigger: vec![trigger(0, "start", "0"), trigger(100, "bhop", "1"), trigger(200, "next", "0"), trigger(300, "start", "0"), trigger(400, "start", "2")],
+            bhop_chains: vec![chain],
+            ..MapIL::default()
+        };
+        let mut map = vec![];
+        write_map(&mut map, &map_il).unwrap();
+        let map = String::from_utf8(map).unwrap();
+        let mut found: Vec<(&str, usize)> = map.split("\"classname\" \"").filter(|entity| entity.starts_with("trigger_teleport")).map(|entity| {
+            let target = entity.split("\"target\" \"").nth(1).unwrap().split('"').next().unwrap();
+            (target, entity.lines().filter(|line| line.starts_with("( ")).count() / 6)
+        }).collect();
+        found.sort();
+        assert_eq!(found, [("bhop", 2), ("next", 1), ("start", 1), ("start", 2)]);
     }
 
     #[test]
