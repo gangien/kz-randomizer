@@ -5,9 +5,6 @@ Will create a randomized KZ map that should be completable under normal CS setti
 
         
 Public Beta:
-- [ ] Code Cleanup
-  - [ ] Code Inspection?
-- [ ] GitHub Repo
 
 Public Release:
 - [ ] Updater
