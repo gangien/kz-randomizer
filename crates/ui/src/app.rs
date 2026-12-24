@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -38,13 +39,11 @@ pub struct LauncherApp {
     map_name: String,
     status: Status,
     launch_error: Option<String>,
-    logo: egui::TextureHandle,
 }
 
 impl LauncherApp {
-    pub fn new(ctx: &egui::Context, icon: &egui::IconData) -> Self {
+    pub fn new(ctx: &egui::Context) -> Self {
         steam::apply_style(ctx);
-        let logo = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
         let flags = 1 << InputFlags::EmbedTextures as u32 | 1 << InputFlags::Timer as u32;
         let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 2, flags).unwrap();
         LauncherApp {
@@ -57,7 +56,6 @@ impl LauncherApp {
             map_name: "out".to_string(),
             status: Status::Idle,
             launch_error: None,
-            logo: ctx.load_texture("logo", logo, egui::TextureOptions::LINEAR),
         }
     }
 
@@ -287,7 +285,7 @@ impl LauncherApp {
 }
 
 impl eframe::App for LauncherApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.check_build();
         let building = matches!(self.status, Status::Building { .. });
         // Someone can come back from changing .env, or from installing the tools
@@ -297,11 +295,8 @@ impl eframe::App for LauncherApp {
 
         egui::TopBottomPanel::top("header").frame(steam::header_frame()).show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.image((self.logo.id(), egui::vec2(36.0, 36.0)));
-                ui.label(steam::title("KZ RANDOMIZER"));
-                ui.label(steam::version(VERSION));
-                ui.add_space(16.0);
                 self.tabs(ui);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(steam::version(VERSION)));
             });
         });
 
@@ -309,7 +304,7 @@ impl eframe::App for LauncherApp {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(4.0);
                 if self.tab == Tab::EnvSettings {
-                    return self.env_tab.show(ui, building);
+                    return self.env_tab.show(ui, building, &|title, start| choose_folder(frame, title, start));
                 }
                 ui.add_enabled_ui(!building, |ui| {
                     steam::section(ui, "MAP SETTINGS", |ui| {
@@ -331,6 +326,15 @@ impl eframe::App for LauncherApp {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
     }
+}
+
+// Opens the system's own window for this, and waits until it's closed. The program can't be used until then.
+fn choose_folder(frame: &eframe::Frame, title: &str, start: Option<&Path>) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(title).set_parent(frame);
+    if let Some(start) = start {
+        dialog = dialog.set_directory(start);
+    }
+    dialog.pick_folder()
 }
 
 fn game_name(game_type: GameType) -> &'static str {

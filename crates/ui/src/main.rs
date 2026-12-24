@@ -8,13 +8,13 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("KZ Randomizer")
-            .with_icon(icon.clone())
+            .with_icon(icon)
             .with_inner_size([600.0, 790.0]),
         ..Default::default()
     };
     eframe::run_native(
         "KZ Randomizer",
         options,
-        Box::new(move |cc| Ok(Box::new(app::LauncherApp::new(&cc.egui_ctx, &icon)))),
+        Box::new(|cc| Ok(Box::new(app::LauncherApp::new(&cc.egui_ctx)))),
     )
 }

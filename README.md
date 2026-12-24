@@ -5,11 +5,6 @@ Will create a randomized KZ map that should be completable under normal CS setti
 
         
 Public Beta:
-- [ ] Map Generation
-  - [ ] Maze
-  - [ ] BHop
-- [ ] Have Env Config set in UI and saved locally?
-  - [ ] Sections for General, CS 1.6, CS2
 - [ ] Code Cleanup
   - [ ] Code Inspection?
 - [ ] GitHub Repo
@@ -21,6 +16,7 @@ V2:
 - [ ] Difficulty setting
 - [ ] Prefab generator?
 - [ ] Custom Textures/Materials?
+  - [ ] Allow non embded textures?
 - [ ] None rectangular jumps?
 - [ ] CSS
   - [ ] Compiler Step

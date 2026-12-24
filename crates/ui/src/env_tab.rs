@@ -15,6 +15,9 @@ const SECTIONS: [(&str, &[Setting]); 3] = [
     ("CS2", &[Setting::Cs2Dir]),
 ];
 
+// Lets someone choose a folder, in a window with this title that starts in this folder
+type ChooseFolder<'a> = &'a dyn Fn(&str, Option<&Path>) -> Option<PathBuf>;
+
 type LoadConfig = Box<dyn Fn(&Path) -> Result<Config, String>>;
 
 /// The tab for the settings that are different on every computer
@@ -95,7 +98,7 @@ impl EnvTab {
         settings.save(dir)
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, building: bool) {
+    pub fn show(&mut self, ui: &mut egui::Ui, building: bool, choose_folder: ChooseFolder) {
         if building {
             ui.label("A map is being built. You can change these settings when it's done.");
             ui.add_space(4.0);
@@ -110,7 +113,7 @@ impl EnvTab {
                         }
                         let field = self.fields.iter_mut().find(|field| field.setting == setting).unwrap();
                         ui.add_enabled_ui(can_edit, |ui| {
-                            if field.show(ui, self.config.as_ref().ok()) {
+                            if field.show(ui, self.config.as_ref().ok(), choose_folder) {
                                 self.just_saved = false;
                                 self.save_error = None;
                             }
@@ -155,16 +158,37 @@ impl Field {
         clean_path(&self.text) != self.saved
     }
 
+    // Where to start choosing: the folder that's used now, or else the closest one above it that exists
+    fn start_folder(&self, config: Option<&Config>) -> Option<PathBuf> {
+        let typed = clean_path(&self.text).to_string();
+        let folder = if typed.is_empty() { config?.fallback(self.setting).ok()??.0 } else { typed };
+        let folder = Path::new(&folder);
+        folder.ancestors().find(|dir| folder.is_absolute() && dir.is_dir()).map(Path::to_path_buf)
+    }
+
     // Returns true if it was edited
-    fn show(&mut self, ui: &mut egui::Ui, config: Option<&Config>) -> bool {
+    fn show(&mut self, ui: &mut egui::Ui, config: Option<&Config>, choose_folder: ChooseFolder) -> bool {
         ui.horizontal(|ui| {
             ui.label(RichText::new(label(self.setting)).strong());
             ui.label(steam::small(self.setting.name()));
         });
-        let edited = ui.add(egui::TextEdit::singleline(&mut self.text).desired_width(f32::INFINITY)).changed();
-        if edited {
-            self.typed_at = ui.input(|i| i.time);
-        }
+        let mut edited = false;
+        ui.horizontal(|ui| {
+            // From the right, so the text gets the space that the button leaves
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let browse = ui.button("Browse…").clicked();
+                if ui.add(egui::TextEdit::singleline(&mut self.text).desired_width(f32::INFINITY)).changed() {
+                    self.typed_at = ui.input(|i| i.time);
+                    edited = true;
+                }
+                if browse && let Some(folder) = choose_folder(label(self.setting), self.start_folder(config).as_deref()) {
+                    self.text = folder.display().to_string();
+                    // It's not being typed, so it can be checked right away
+                    self.typed_at = f64::MIN;
+                    edited = true;
+                }
+            });
+        });
         if let Some(config) = config {
             self.show_check(ui, config);
         }
@@ -294,9 +318,15 @@ mod tests {
 
     // Every text the tab draws, and where
     fn frame(ctx: &egui::Context, tab: &mut EnvTab, building: bool, time: f64, events: Vec<egui::Event>) -> Vec<(String, egui::Pos2)> {
+        frame_choosing(ctx, tab, building, time, events, &|_, _| panic!("nobody asked for a folder"))
+    }
+
+    fn frame_choosing(
+        ctx: &egui::Context, tab: &mut EnvTab, building: bool, time: f64, events: Vec<egui::Event>, choose_folder: ChooseFolder,
+    ) -> Vec<(String, egui::Pos2)> {
         let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 2000.0)));
         let output = ctx.run(egui::RawInput { screen_rect, time: Some(time), events, ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| tab.show(ui, building));
+            egui::CentralPanel::default().show(ctx, |ui| tab.show(ui, building, choose_folder));
         });
         let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
             egui::Shape::Text(text) => Some((text.galley.text().to_string(), text.visual_bounding_rect().center())),
@@ -371,6 +401,52 @@ mod tests {
         frame(&ctx, &mut tab, false, 4.1, click(find(&later, "SAVE")));
         assert_eq!(dir.read().get(Setting::CstrikeDir), Some(folder));
         assert!(joined(&frame(&ctx, &mut tab, false, 5.0, vec![])).contains("✔ Saved."));
+    }
+
+    #[test]
+    fn a_folder_can_be_chosen_but_not_during_a_build() {
+        let dir = TestDir::new();
+        let game = dir.0.join("cstrike");
+        fs::create_dir_all(game.join("maps")).unwrap();
+        // It isn't there, so choosing starts in the folder it would be in
+        dir.write(&format!("CSTRIKE_DIR={}\n", dir.0.join("gone").join("cstrike").display()));
+        let mut tab = dir.tab();
+        let ctx = egui::Context::default();
+        let first = frame(&ctx, &mut tab, false, 0.0, vec![]);
+        let below = first.iter().find(|(text, _)| text == label(Setting::CstrikeDir)).unwrap().1.y;
+        let browse = first.iter().find(|(text, pos)| text == "Browse…" && pos.y > below).unwrap().1;
+        assert_eq!(joined(&first).matches("Browse…").count(), Setting::ALL.len());
+
+        // While a map is being built, frame() panics if this opens the window
+        frame(&ctx, &mut tab, true, 1.0, vec![]);
+        frame(&ctx, &mut tab, true, 1.1, click(browse));
+        frame(&ctx, &mut tab, false, 2.0, vec![]);
+
+        frame_choosing(&ctx, &mut tab, false, 2.1, click(browse), &|title, start| {
+            assert_eq!((title, start), ("Counter-Strike 1.6 folder", Some(dir.0.as_path())));
+            None
+        });
+        assert!(!tab.has_changes(), "closing the window without choosing changes nothing");
+
+        let chosen = frame_choosing(&ctx, &mut tab, false, 3.0, click(browse), &|_, _| Some(game.clone()));
+        assert_eq!(field(&mut tab, Setting::CstrikeDir).text, game.display().to_string());
+        assert!(joined(&chosen).contains("✔ Looks right") && joined(&chosen).contains("Not saved yet"), "{}", joined(&chosen));
+        tab.save();
+        assert_eq!(dir.read().get(Setting::CstrikeDir), Some(game.display().to_string()));
+    }
+
+    #[test]
+    fn choosing_starts_in_the_folder_that_is_used() {
+        let dir = TestDir::new();
+        let mut tab = dir.tab();
+        let used = dir.0.clone();
+        let config = Config::new(SavedSettings::default(), |_| Some(used.display().to_string()), Ok(HashMap::new()));
+        let field = field(&mut tab, Setting::Cs2Dir);
+        assert_eq!(field.start_folder(Some(&config)), Some(dir.0.clone()));
+        field.text = "not a full path".to_string();
+        assert_eq!(field.start_folder(Some(&config)), None);
+        field.text = String::new();
+        assert_eq!(field.start_folder(None), None);
     }
 
     #[test]
