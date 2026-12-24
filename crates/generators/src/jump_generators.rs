@@ -18,6 +18,7 @@ use column_generator::ColumnGenerator;
 use evolve_generator::EvolveGenerator;
 use ghost_generator::GhostGenerator;
 use jump_generator::JumpGenerator;
+use maze_generator::MazeGenerator;
 use mission_generator::MissionGenerator;
 use rhythm_generator::RhythmGenerator;
 use tree_generator::TreeGenerator;
@@ -36,6 +37,7 @@ impl GeneratorType {
             GeneratorType::Wfc => &WfcGenerator,
             GeneratorType::Mission => &MissionGenerator,
             GeneratorType::Ghost => &GhostGenerator,
+            GeneratorType::Maze => &MazeGenerator,
         }
     }
 

@@ -23,11 +23,15 @@ const TALL_SIDE_SCALES: [i32; 5] = [1, 2, 4, 8, 16];
 
 // How much to stretch the textures on tall sides, so the lightmaps fit
 fn tall_side_scale(map_il: &MapIL) -> i32 {
-    let fits = |scale: &i32| map_il.blocks.iter().chain(&map_il.jump_blocks).map(|block| lightmap_size(block, *scale)).sum::<i32>() <= MAX_LIGHTMAP;
+    let fits = |scale: &i32| {
+        let rooms = map_il.blocks.iter().map(|block| lightmap_size(block, *scale, true));
+        let jumps = map_il.jump_blocks.iter().map(|block| lightmap_size(block, *scale, false));
+        rooms.chain(jumps).sum::<i32>() <= MAX_LIGHTMAP
+    };
     TALL_SIDE_SCALES.into_iter().find(fits).unwrap_or(TALL_SIDE_SCALES[TALL_SIDE_SCALES.len() - 1])
 }
 
-fn lightmap_size(block: &Block, tall_side_scale: i32) -> i32 {
+fn lightmap_size(block: &Block, tall_side_scale: i32, is_room: bool) -> i32 {
     let face = |w: i32, h: i32, scale: i32| {
         let along = |length: i32| (length / scale + LIGHTMAP_PIXEL - 1) / LIGHTMAP_PIXEL + (length / scale + FACE_PIECE - 1) / FACE_PIECE;
         along(w) * along(h)
@@ -36,8 +40,8 @@ fn lightmap_size(block: &Block, tall_side_scale: i32) -> i32 {
     let scale = side_scale(block, tall_side_scale);
     match block.block_type {
         BlockType::Sky => 0,
-        // Only the side that faces the room is left after compiling
-        BlockType::Wall => face(w.max(h), d, scale),
+        // Only the side that faces the room is left after compiling. Walls that stand in a room keep all of them.
+        BlockType::Wall if is_room => face(w.max(h), d, scale),
         _ => face(w, h, 1) + 2 * face(w, d, scale) + 2 * face(h, d, scale),
     }
 }
@@ -354,6 +358,13 @@ mod tests {
         let scales = [1, 100, 1000, 3000].map(|count| tall_side_scale(&columns(count)));
         assert_eq!(scales[..2], [1, 1]);
         assert!(scales[1] < scales[2] && scales[2] < scales[3], "{scales:?}");
+    }
+
+    #[test]
+    fn both_sides_of_a_wall_in_a_room_need_lightmap() {
+        let wall = Block { block_type: BlockType::Wall, size: Dimension { w: 512, h: 16, d: 448 }, ..columns(1).jump_blocks[0].clone() };
+        let (around, inside) = (lightmap_size(&wall, 1, true), lightmap_size(&wall, 1, false));
+        assert!(inside > 2 * around, "{around}, {inside}");
     }
 
     #[test]
