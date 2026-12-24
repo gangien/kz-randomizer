@@ -17,11 +17,11 @@ impl MapGenerator {
         let segment = self.generate_segment(ctx.map_il, starting_point, dim, ctx.segment_index);
 
         let exit = generator.generate_jumps(ctx, segment)?;
-        let start = segment.player_start;
+        let (start, free_side) = generator.start(segment);
         ctx.map_il.teleport_destination.push(TeleportDestination{ name: start_name(ctx.segment_index), origin: start});
         // Not in the start room, because the plugin ignores players who have only just been teleported out of a zone
         if self.settings.game_type == GameType::CS2KZ && ctx.segment_index == SegmentIndex::Jump as usize {
-            ctx.map_il.start_zone = Some(timer_zone(start, START_ZONE_HEIGHT, ctx.segment_index));
+            ctx.map_il.start_zone = Some(timer_zone(start, free_side, START_ZONE_HEIGHT, ctx.segment_index));
             ctx.map_il.teleport_destination.push(TeleportDestination{ name: KZ_COURSE_START.to_string(), origin: start});
         }
 

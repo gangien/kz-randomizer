@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use tempfile::{Builder, TempDir};
@@ -9,43 +9,63 @@ use crate::compile::TargetError;
 const PREFIX: &str = "kz_randomizer_tmp_";
 const KEEP_FOR: Duration = Duration::from_secs(24 * 60 * 60);
 
-// The folders that one build works in. They're deleted when this is dropped, unless keep was called.
+// The folders that one build works in. Temporary ones are deleted when this is dropped, unless keep was called.
 pub struct BuildDir {
-    source: TempDir,
+    source: Folder,
     output: Option<TempDir>,
+}
+
+enum Folder {
+    Temporary(TempDir),
+    Existing(PathBuf),
 }
 
 impl BuildDir {
     pub fn new(parent: &Path) -> Result<BuildDir, TargetError> {
-        Ok(BuildDir { source: make_dir(parent, None)?, output: None })
+        Ok(BuildDir { source: Folder::Temporary(make_dir(parent, None)?), output: None })
+    }
+
+    // Works in this folder itself. Its files are never deleted, but the next build can replace them.
+    pub fn existing(dir: &Path) -> Result<BuildDir, TargetError> {
+        create_dir(dir)?;
+        Ok(BuildDir { source: Folder::Existing(dir.to_path_buf()), output: None })
     }
 
     // Two folders with the same name, for a compiler that wants its input and output apart
     pub fn split(source_parent: &Path, output_parent: &Path) -> Result<BuildDir, TargetError> {
         let source = make_dir(source_parent, None)?;
         let output = make_dir(output_parent, source.path().file_name().and_then(|name| name.to_str()))?;
-        Ok(BuildDir { source, output: Some(output) })
+        Ok(BuildDir { source: Folder::Temporary(source), output: Some(output) })
     }
 
     pub fn source(&self) -> &Path {
-        self.source.path()
+        match &self.source {
+            Folder::Temporary(dir) => dir.path(),
+            Folder::Existing(dir) => dir,
+        }
     }
 
     pub fn output(&self) -> &Path {
-        self.output.as_ref().unwrap_or(&self.source).path()
+        self.output.as_ref().map_or(self.source(), |output| output.path())
     }
 
-    // Leaves the files for someone to look at. A later build deletes them once they're a day old.
+    // Leaves the files for someone to look at. A later build deletes temporary folders once they're a day old.
     pub fn keep(&mut self) {
-        self.source.disable_cleanup(true);
+        if let Folder::Temporary(dir) = &mut self.source {
+            dir.disable_cleanup(true);
+        }
         if let Some(output) = &mut self.output {
             output.disable_cleanup(true);
         }
     }
 }
 
+fn create_dir(dir: &Path) -> Result<(), TargetError> {
+    fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()).into())
+}
+
 fn make_dir(parent: &Path, name: Option<&str>) -> Result<TempDir, TargetError> {
-    fs::create_dir_all(parent).map_err(|e| format!("couldn't create {}: {e}", parent.display()))?;
+    create_dir(parent)?;
     delete_leftovers(parent, KEEP_FOR);
     let dir = match name {
         Some(name) => Builder::new().prefix(name).rand_bytes(0).tempdir_in(parent),
@@ -98,6 +118,18 @@ mod tests {
         let path = build_dir.source().to_path_buf();
         drop(build_dir);
         assert!(path.join("a.log").exists());
+    }
+
+    #[test]
+    fn an_existing_folder_is_used_as_it_is() {
+        let test = tempfile::tempdir().unwrap();
+        let dir = test.path().join("tmp");
+        for file in ["a.map", "b.map"] {
+            let build_dir = BuildDir::existing(&dir).unwrap();
+            assert_eq!((build_dir.source(), build_dir.output()), (dir.as_path(), dir.as_path()));
+            fs::write(build_dir.source().join(file), "").unwrap();
+        }
+        assert_eq!(names(&dir), ["a.map", "b.map"]);
     }
 
     #[test]

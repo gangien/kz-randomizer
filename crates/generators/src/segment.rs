@@ -1,4 +1,4 @@
-use std::ops::Add;
+use std::ops::{Add, Mul};
 use std::ops::Sub;
 use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
 
@@ -92,6 +92,14 @@ pub struct SegmentDimension {
 impl From<SegmentDimension> for Dimension {
     fn from(c: SegmentDimension) -> Dimension {
         Dimension { w: c.w * SEGMENT_UNIT, h: c.h * SEGMENT_UNIT, d: c.d * SEGMENT_UNIT }
+    }
+}
+
+impl Mul<i32> for SegmentDimension {
+    type Output = SegmentDimension;
+
+    fn mul(self, rhs: i32) -> Self::Output {
+        SegmentDimension{ w: self.w * rhs, h: self.h * rhs, d: 1 }
     }
 }
 

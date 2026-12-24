@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE};
 use kz_map_il::map_il::{Block, BlockType, Direction, MapIL, TeleportTrigger, TextBlock};
+use crate::map_il_generator::ZONE_SIDE;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::rng::Rng;
 use crate::settings::{GameType, Length};
@@ -169,6 +170,11 @@ pub trait JumpGenerator {
 
     // The size of the room it needs
     fn room(&self, game_type: GameType, length: Length) -> SegmentDimension;
+
+    // Where the player starts, and how wide the free floor around that is
+    fn start(&self, segment: Segment) -> (Point, i32) {
+        (segment.player_start, ZONE_SIDE)
+    }
 
     // Fills the room, and returns where the teleporter to the next one goes
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String>;

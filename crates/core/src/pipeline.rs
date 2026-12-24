@@ -16,7 +16,7 @@ pub struct BuildRequest {
     pub seed: u64,
     pub map_name: String,
     pub settings_b64: String,
-    // Keeps the files of the build. CS 1.6 maps are also built in tmp instead of the system's temporary folder.
+    // Keeps the files of the build. CS 1.6 maps are also built right in tmp instead of a temporary folder.
     pub debug: bool,
 }
 
@@ -96,7 +96,7 @@ fn build_for(target: &dyn Target, request: &BuildRequest, mut on_progress: impl 
 
 fn keep_files(build_dir: &mut BuildDir, error: TargetError) -> TargetError {
     build_dir.keep();
-    format!("{error}\nThe files of this build are kept for a day, in {}", build_dir.source().display()).into()
+    format!("{error}\nThe files of this build are in {}", build_dir.source().display()).into()
 }
 
 pub fn load_command(installed: &Path) -> String {

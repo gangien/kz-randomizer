@@ -6,10 +6,11 @@ pub mod wander_generator;
 
 use crate::rng::Rng;
 use crate::settings::GameType;
+use column_generator::ColumnGenerator;
 use jump_generator::JumpGenerator;
 use wander_generator::WanderGenerator;
 
-pub const ALL: &[&dyn JumpGenerator] = &[&WanderGenerator];
+pub const ALL: &[&dyn JumpGenerator] = &[&WanderGenerator, &ColumnGenerator];
 
 pub fn pick<'a>(generators: &[&'a dyn JumpGenerator], game_type: GameType, rng: &mut dyn Rng) -> Result<&'a dyn JumpGenerator, String> {
     let allowed: Vec<&dyn JumpGenerator> = generators.iter().copied().filter(|g| g.game_types().contains(&game_type)).collect();

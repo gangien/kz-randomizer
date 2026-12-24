@@ -1,17 +1,96 @@
-use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
+use std::ops::Mul;
+use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::map_il::{Block, BlockType};
+use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension, SEGMENT_UNIT};
 use crate::settings::{GameType, Length};
 use super::jump_generator::{JumpContext, JumpGenerator};
+
+const REROUTES_PER_CELL: usize = 40;
+const CELL: i32 = 32*4;
+
+const STEP_UP: i32 = WALL_THICKNESS;
 
 pub struct ColumnGenerator;
 
 impl JumpGenerator for ColumnGenerator {
-    // TODO depend on the length
     fn room(&self, _game_type: GameType, _length: Length) -> SegmentDimension {
-        SegmentDimension { w: 1, h: 4, d: 1 }
+        let segDim = SegmentDimension { w: 1, h: 1, d: 1 }.mul(_length as i32 + 1);
+        let dim = Dimension::from(segDim);
+        let width: i32 = (dim.w / CELL) - 1;
+        let height: i32 = (dim.h / CELL) - 1;
+        let max_height = (1+height * width) * STEP_UP + 128;
+        // Rounded up, or the highest columns would go through the ceiling
+        SegmentDimension{ d: (max_height + SEGMENT_UNIT - 1) / SEGMENT_UNIT, ..segDim }
     }
 
-    // TODO add the blocks to ctx.map_il.jump_blocks, and return where the teleporter goes
+    fn start(&self, segment: Segment) -> (Point, i32) {
+        let middle = IntraSegmentPoint{x: CELL / 2, y: CELL / 2, z: 0}.convert(segment);
+        (Point { z: segment.player_start.z, ..middle }, CELL)
+    }
+
     fn generate_jumps(&self, _ctx: &mut JumpContext, _segment: Segment) -> Result<IntraSegmentPoint, String> {
-        Err("ColumnGenerator isn't made yet".to_string())
+        let dim = Dimension::from(_segment.segment_dimension);
+        let mut end: IntraSegmentPoint = IntraSegmentPoint{x: 0, y: 0, z: 0};
+        let width: usize = (dim.w / CELL) as usize - 1;
+        let height: usize = (dim.h / CELL) as usize - 1;
+
+
+        let mut grid = vec![vec![-1; width]; height];
+        for row in &mut grid {
+            row.fill(-1);
+        }
+        ColumnGenerator::fill_maze(_ctx, &mut grid);
+        for y in 0..height as i32 {
+            for x in 0..width as i32 {
+                let cur = grid[y as usize][x as usize] * STEP_UP;
+                if(cur > 0) {
+                    let p = IntraSegmentPoint{x: x * CELL + CELL / 2, y: y * CELL + CELL / 2, z: 0};
+                    _ctx.map_il.jump_blocks.push(Block {
+                        block_type: BlockType::Jump,
+                        origin: p.convert(_segment),
+                        size: Dimension { w: CELL / 2, h: CELL / 2, d: cur },
+                        group_id: _ctx.segment_index.to_string(),
+                    });
+                }
+                // The exit is on top of the highest column
+                if cur > end.z {
+                    end = IntraSegmentPoint{x: x * CELL + CELL * 3 / 4, y: y * CELL + CELL * 3 / 4, z: cur};
+                }
+            }
+        }
+        Ok(end)
+    }
+
+
+}
+
+impl ColumnGenerator {
+
+    fn fill_maze(ctx: &mut JumpContext, grid: &mut Vec<Vec<i32>>) {
+        let width = grid[0].len() as i32;
+        let height = grid.len() as i32;
+        let mut path: Vec<(i32, i32)> = vec![];
+        for y in 0..height {
+            for x in 0..width {
+                path.push((if y % 2 == 0 { x } else { width - 1 - x }, y));
+            }
+        }
+
+        let mut reroutes = 0;
+        while reroutes < path.len() * REROUTES_PER_CELL || path[0] != (0, 0) {
+            reroutes += 1;
+            path.reverse();
+            let (mut x, mut y) = path[path.len() - 1];
+            // Any neighbour, also a diagonal one. The gaps between the columns are wide enough for that.
+            x += ctx.rng.range(-1, 1);
+            y += ctx.rng.range(-1, 1);
+            if let Some(neighbour) = path.iter().position(|cell| *cell == (x, y)) {
+                path[neighbour + 1..].reverse();
+            }
+        }
+
+        for (i, (x, y)) in path.into_iter().enumerate() {
+            grid[y as usize][x as usize] = i as i32;
+        }
     }
 }

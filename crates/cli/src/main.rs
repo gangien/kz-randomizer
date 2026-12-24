@@ -25,7 +25,7 @@ fn main() -> ExitCode {
             println!("Done: the map is at {}", built.installed.display());
             println!("To play it, type this in the game's console: {}", load_command(&built.installed));
             if let Some(files) = built.files {
-                println!("The files of this build are kept for a day, in {}", files.display());
+                println!("The files of this build are in {}", files.display());
             }
             ExitCode::SUCCESS
         }

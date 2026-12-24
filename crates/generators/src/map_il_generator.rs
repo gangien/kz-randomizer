@@ -16,7 +16,7 @@ mod long_jump_segment;
 mod start_segment;
 mod strafe_segment;
 
-const ZONE_SIDE: i32 = 96;
+pub const ZONE_SIDE: i32 = 96;
 
 pub struct MapGenerator {
     pub settings: InputSettings,
@@ -189,11 +189,11 @@ impl MapGenerator {
     }
 }
 
-fn timer_zone(arrival: Point, height: i32, segment_index: usize) -> Block {
+fn timer_zone(arrival: Point, side: i32, height: i32, segment_index: usize) -> Block {
     Block {
         block_type: BlockType::Trigger,
-        origin: arrival - Point { x: ZONE_SIDE / 2, y: ZONE_SIDE / 2, z: WALL_THICKNESS / 2 },
-        size: Dimension { w: ZONE_SIDE, h: ZONE_SIDE, d: height },
+        origin: arrival - Point { x: side / 2, y: side / 2, z: WALL_THICKNESS / 2 },
+        size: Dimension { w: side, h: side, d: height },
         group_id: segment_index.to_string(),
     }
 }

@@ -51,6 +51,8 @@ pub struct GoldSrc {
     pub sdhlt_tools_dir: PathBuf,
     pub cstrike_dir: PathBuf,
     pub work_dir: PathBuf,
+    // Builds in the work folder itself, instead of a temporary folder in it
+    pub debug: bool,
 }
 
 impl GoldSrc {
@@ -65,6 +67,7 @@ impl GoldSrc {
             sdhlt_tools_dir: path_var("SDHLT_TOOLS_DIR")?,
             cstrike_dir: path_var("CSTRIKE_DIR")?,
             work_dir,
+            debug,
         })
     }
 
@@ -89,7 +92,7 @@ impl Target for GoldSrc {
     }
 
     fn write(&self, map_il: &MapIL, map_name: &str) -> Result<BuildDir, TargetError> {
-        let build_dir = BuildDir::new(&self.work_dir)?;
+        let build_dir = if self.debug { BuildDir::existing(&self.work_dir)? } else { BuildDir::new(&self.work_dir)? };
         fs::write(build_dir.source().join("kz_randomizer.wad"), WAD)?;
         goldsrc::to_map_file(map_il, build_dir.source().join(format!("{map_name}.map")))?;
         Ok(build_dir)
@@ -294,6 +297,7 @@ mod tests {
             sdhlt_tools_dir: dir.path().join("tools"),
             cstrike_dir: dir.path().join("cstrike"),
             work_dir: dir.path().join("work"),
+            debug: false,
         }
     }
 
@@ -330,6 +334,14 @@ mod tests {
         let build_dir = goldsrc_in(&dir).write(&MapIL::default(), "KZ_Mine").unwrap();
         assert_eq!(build_dir.source().parent(), Some(dir.path().join("work").as_path()));
         assert!(build_dir.source().join("KZ_Mine.map").is_file());
+    }
+
+    #[test]
+    fn a_goldsrc_debug_build_makes_no_folder_of_its_own() {
+        let dir = tempdir().unwrap();
+        let target = GoldSrc { debug: true, ..goldsrc_in(&dir) };
+        drop(target.write(&MapIL::default(), "KZ_Mine").unwrap());
+        assert!(target.work_dir.join("KZ_Mine.map").is_file());
     }
 
     #[test]

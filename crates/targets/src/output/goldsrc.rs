@@ -11,6 +11,41 @@ use kz_map_il::map_il::{Block, BlockType, Direction, Ladder, MapIL, SpawnPoint, 
 // The clock and both buttons are all at 0 0 0 in it: the middle of their bottom edge, against the wall
 const TIMER: &str = include_str!("../../assets/kz_timer.map");
 
+// The game has room for 64 blocks of 128x128 lightmap, and stops with "AllocBlock: full" when a map needs more.
+// Not all of it is used, because blocks can't be filled completely, and the compiler cuts faces into more pieces than counted here.
+const MAX_LIGHTMAP: i32 = 64 * 128 * 128 * 5 / 8;
+// One pixel of lightmap covers this many pixels of a texture
+const LIGHTMAP_PIXEL: i32 = 16;
+// The compiler cuts faces into pieces of this many pixels of their texture
+const FACE_PIECE: i32 = 240;
+const TALL_SIDE: i32 = 256;
+const TALL_SIDE_SCALES: [i32; 5] = [1, 2, 4, 8, 16];
+
+// How much to stretch the textures on tall sides, so the lightmaps fit
+fn tall_side_scale(map_il: &MapIL) -> i32 {
+    let fits = |scale: &i32| map_il.blocks.iter().chain(&map_il.jump_blocks).map(|block| lightmap_size(block, *scale)).sum::<i32>() <= MAX_LIGHTMAP;
+    TALL_SIDE_SCALES.into_iter().find(fits).unwrap_or(TALL_SIDE_SCALES[TALL_SIDE_SCALES.len() - 1])
+}
+
+fn lightmap_size(block: &Block, tall_side_scale: i32) -> i32 {
+    let face = |w: i32, h: i32, scale: i32| {
+        let along = |length: i32| (length / scale + LIGHTMAP_PIXEL - 1) / LIGHTMAP_PIXEL + (length / scale + FACE_PIECE - 1) / FACE_PIECE;
+        along(w) * along(h)
+    };
+    let Dimension { w, h, d } = block.size;
+    let scale = side_scale(block, tall_side_scale);
+    match block.block_type {
+        BlockType::Sky => 0,
+        // Only the side that faces the room is left after compiling
+        BlockType::Wall => face(w.max(h), d, scale),
+        _ => face(w, h, 1) + 2 * face(w, d, scale) + 2 * face(h, d, scale),
+    }
+}
+
+fn side_scale(block: &Block, tall_side_scale: i32) -> i32 {
+    if block.size.d > TALL_SIDE { tall_side_scale } else { 1 }
+}
+
 fn write_timer(w: &mut impl Write, clock: Point, start: Point, end: Point) -> io::Result<()> {
     let mut entity: Vec<&str> = vec![];
     let mut depth = 0;
@@ -85,7 +120,7 @@ struct Face {
 }
 
 impl Face {
-    fn new(point: Point, dimension: Dimension, direction:Direction, texture: String, textureScaleX: i32, textureScaleY: i32) -> Face {
+    fn new(point: Point, dimension: Dimension, direction:Direction, texture: String, scale: i32) -> Face {
         let min = point;
         let max = Point {
             x: min.x + dimension.w,
@@ -109,8 +144,8 @@ impl Face {
             horization_direction: u,
             vertical_direction: v,
             rotation: 0,
-            scaleX: 1,
-            scaleY: 1,
+            scaleX: scale,
+            scaleY: scale,
         }
     }
 
@@ -126,18 +161,19 @@ impl Face {
     }
 }
 
-fn write_block(w: &mut impl Write, block: &Block) -> io::Result<()> {
-    write_faces(w, block, |_| block_texture(block))
+fn write_block(w: &mut impl Write, block: &Block, tall_side_scale: i32) -> io::Result<()> {
+    write_faces(w, block, side_scale(block, tall_side_scale), |_| block_texture(block))
 }
 
 fn write_ladder(w: &mut impl Write, ladder: &Ladder) -> io::Result<()> {
-    write_faces(w, &ladder.block, |side| if side == ladder.direction { "KZ_LADDER".to_string() } else { block_texture(&ladder.block) })
+    write_faces(w, &ladder.block, 1, |side| if side == ladder.direction { "KZ_LADDER".to_string() } else { block_texture(&ladder.block) })
 }
 
-fn write_faces(w: &mut impl Write, block: &Block, texture: impl Fn(Direction) -> String) -> io::Result<()> {
+fn write_faces(w: &mut impl Write, block: &Block, side_scale: i32, texture: impl Fn(Direction) -> String) -> io::Result<()> {
     writeln!(w, "{{")?;
     for side in [Direction::Up, Direction::Down, Direction::East, Direction::West, Direction::North, Direction::South] {
-        Face::new(block.origin, block.size, side, texture(side), 1, 1).write(w)?;
+        let scale = if matches!(side, Direction::Up | Direction::Down) { 1 } else { side_scale };
+        Face::new(block.origin, block.size, side, texture(side), scale).write(w)?;
     }
     writeln!(w, "}}")?;
     Ok(())
@@ -158,12 +194,12 @@ fn block_texture(block: &Block) -> String {
 
 fn write_text_block(w: &mut impl Write, block: &TextBlock) -> io::Result<()> {
     writeln!(w, "{{")?;
-    Face::new(block.origin, block.size, Direction::Up, text_texture(block, block.directions.contains(&Direction::Up)), 1, 1).write(w)?;
-    Face::new(block.origin, block.size, Direction::Down, text_texture(block, block.directions.contains(&Direction::Down)), 1, 1).write(w)?;
-    Face::new(block.origin, block.size, Direction::East, text_texture(block, block.directions.contains(&Direction::East)), 1, 1).write(w)?;
-    Face::new(block.origin, block.size, Direction::West, text_texture(block, block.directions.contains(&Direction::West)), 1, 1).write(w)?;
-    Face::new(block.origin, block.size, Direction::North, text_texture(block, block.directions.contains(&Direction::North)), 1, 1).write(w)?;
-    Face::new(block.origin, block.size, Direction::South, text_texture(block, block.directions.contains(&Direction::South)), 1, 1).write(w)?;
+    Face::new(block.origin, block.size, Direction::Up, text_texture(block, block.directions.contains(&Direction::Up)), 1).write(w)?;
+    Face::new(block.origin, block.size, Direction::Down, text_texture(block, block.directions.contains(&Direction::Down)), 1).write(w)?;
+    Face::new(block.origin, block.size, Direction::East, text_texture(block, block.directions.contains(&Direction::East)), 1).write(w)?;
+    Face::new(block.origin, block.size, Direction::West, text_texture(block, block.directions.contains(&Direction::West)), 1).write(w)?;
+    Face::new(block.origin, block.size, Direction::North, text_texture(block, block.directions.contains(&Direction::North)), 1).write(w)?;
+    Face::new(block.origin, block.size, Direction::South, text_texture(block, block.directions.contains(&Direction::South)), 1).write(w)?;
     writeln!(w, "}}")?;
     Ok(())
 }
@@ -190,7 +226,7 @@ fn write_teleport_trigger(w: &mut impl Write, trigger: &TeleportTrigger) -> io::
     writeln!(w, r#""classname" "trigger_teleport""#)?;
     writeln!(w, r#""target" "{}""#, trigger.destination)?;
 
-    write_block(w, &trigger.block)?;
+    write_block(w, &trigger.block, 1)?;
     writeln!(w, r#"}}"#)?;
 
     Ok(())
@@ -228,8 +264,9 @@ pub fn write_map(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
 }
 
 fn write_contents(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
+    let scale = tall_side_scale(map_il);
     for block in &map_il.blocks {
-        write_block(w, block)?;
+        write_block(w, block, scale)?;
     }
 
     writeln!(w, "}}")?;
@@ -251,7 +288,7 @@ fn write_contents(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
             writeln!(w, r#""classname" "func_wall""#)?;
             writeln!(w, r#""zhlt_lightflags" "0""#)?;
             for block in jumps {
-                write_block(w, block)?;
+                write_block(w, block, scale)?;
             }
             for ladder in &ladders {
                 write_ladder(w, ladder)?;
@@ -263,7 +300,7 @@ fn write_contents(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
         for ladder in ladders {
             writeln!(w, "{{")?;
             writeln!(w, r#""classname" "func_ladder""#)?;
-            write_block(w, &ladder.climbable())?;
+            write_block(w, &ladder.climbable(), 1)?;
             writeln!(w, "}}")?;
         }
 
@@ -301,4 +338,30 @@ fn write_contents(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
     writeln!(w, r#""origin" "{} {} {}""#, map_il.env_light.x, map_il.env_light.y, map_il.env_light.z)?;
     writeln!(w, "}}")?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn columns(count: usize) -> MapIL {
+        let column = Block { block_type: BlockType::Jump, origin: Point::default(), size: Dimension { w: 64, h: 64, d: 2048 }, group_id: "0".to_string() };
+        MapIL { jump_blocks: vec![column; count], ..MapIL::default() }
+    }
+
+    #[test]
+    fn only_a_map_with_too_much_lightmap_has_its_textures_stretched() {
+        let scales = [1, 100, 1000, 3000].map(|count| tall_side_scale(&columns(count)));
+        assert_eq!(scales[..2], [1, 1]);
+        assert!(scales[1] < scales[2] && scales[2] < scales[3], "{scales:?}");
+    }
+
+    #[test]
+    fn only_the_tall_sides_are_stretched() {
+        let mut map = vec![];
+        write_block(&mut map, &columns(1).jump_blocks[0], 4).unwrap();
+        let map = String::from_utf8(map).unwrap();
+        let scales: Vec<&str> = map.lines().filter(|line| line.starts_with("( ")).map(|line| line.rsplit(' ').next().unwrap()).collect();
+        assert_eq!(scales, ["1", "1", "4", "4", "4", "4"]);
+    }
 }

@@ -139,7 +139,7 @@ impl LauncherApp {
             if ui.button("New").clicked() {
                 self.seed = time_seed().to_string();
             }
-            ui.checkbox(&mut self.debug, "Debug").on_hover_text("Keeps the files of the build for a day. CS 1.6 maps are built in the tmp folder.");
+            ui.checkbox(&mut self.debug, "Debug").on_hover_text("Keeps the files of the build. CS 1.6 maps are built right in the tmp folder. The files of CS2 maps are kept for a day.");
         });
         ui.end_row();
 
@@ -210,7 +210,7 @@ impl LauncherApp {
             Status::Done(built) => {
                 let mut text = format!("Done: the map is at {}. To play it, type this in the game's console: {}", built.installed.display(), load_command(&built.installed));
                 if let Some(files) = &built.files {
-                    text += &format!("\nThe files of this build are kept for a day, in {}", files.display());
+                    text += &format!("\nThe files of this build are in {}", files.display());
                 }
                 ui.add(egui::Label::new(text).wrap());
                 if let Some(e) = &self.launch_error {
