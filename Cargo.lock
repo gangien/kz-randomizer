@@ -1565,7 +1565,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kz-generators"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "base64",
  "kz-map-il",
@@ -1573,11 +1573,11 @@ dependencies = [
 
 [[package]]
 name = "kz-map-il"
-version = "0.1.9"
+version = "0.1.10"
 
 [[package]]
 name = "kz-randomizer"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "kz-randomizer-core",
  "winresource",
@@ -1585,7 +1585,7 @@ dependencies = [
 
 [[package]]
 name = "kz-randomizer-core"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "kz-generators",
  "kz-map-il",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "kz-randomizer-ui"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "eframe",
  "kz-randomizer-core",
@@ -1604,7 +1604,7 @@ dependencies = [
 
 [[package]]
 name = "kz-targets"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "crc32fast",
  "dotenvy",

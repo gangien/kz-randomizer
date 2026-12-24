@@ -16,7 +16,8 @@ const WAD: &[u8] = include_bytes!("../../../kz_randomizer.wad");
 
 const SDHLT_STEPS: [(&str, &str, &[&str]); 4] = [
     ("CSG", "sdHLCSG_x64.exe", &["-wadinclude", "kz_randomizer"]),
-    ("BSP", "sdHLBSP_x64.exe", &[]),
+    // Hull 2 is for big monsters, which these maps don't have. Without it, there's space for a third more blocks.
+    ("BSP", "sdHLBSP_x64.exe", &["-nohull2"]),
     ("VIS", "sdHLVIS_x64.exe", &[]),
     ("RAD", "sdHLRAD_x64.exe", &[]),
 ];

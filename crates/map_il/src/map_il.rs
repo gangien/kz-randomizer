@@ -75,6 +75,16 @@ pub struct TeleportDestination {
     pub origin: Point,
 }
 
+// Blocks to hop over without stopping. A player who stays on one, or lands on it twice, goes back to the start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BhopChain {
+    // In the order they're jumped
+    pub blocks: Vec<Block>,
+    pub start: TeleportDestination,
+    // The way a player who's sent back looks, in degrees. 0 is east, and 90 is north.
+    pub yaw: i32,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MapIL {
     pub blocks: Vec<Block>,
@@ -90,4 +100,5 @@ pub struct MapIL {
     pub timer_end: Option<Point>,
     pub start_zone: Option<Block>,
     pub end_zone: Option<Block>,
+    pub bhop_chains: Vec<BhopChain>,
 }

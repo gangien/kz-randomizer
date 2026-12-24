@@ -10,9 +10,11 @@ pub mod rhythm_generator;
 pub mod tree_generator;
 pub mod wander_generator;
 pub mod wfc_generator;
+pub mod bhop_generator;
 
 use crate::rng::Rng;
 use crate::settings::{GameType, GeneratorType};
+use bhop_generator::BhopGenerator;
 use chunks_generator::ChunksGenerator;
 use column_generator::ColumnGenerator;
 use evolve_generator::EvolveGenerator;
@@ -38,6 +40,7 @@ impl GeneratorType {
             GeneratorType::Mission => &MissionGenerator,
             GeneratorType::Ghost => &GhostGenerator,
             GeneratorType::Maze => &MazeGenerator,
+            GeneratorType::Bhop => &BhopGenerator,
         }
     }
 
