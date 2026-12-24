@@ -193,6 +193,15 @@ impl Field {
             self.show_check(ui, config);
         }
         ui.add(egui::Label::new(steam::small(hint(self.setting))).wrap());
+        let links = links(self.setting);
+        if !links.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                for (text, url) in links {
+                    ui.hyperlink_to(*text, *url).on_hover_text(*url);
+                }
+            });
+        }
         edited
     }
 
@@ -263,6 +272,19 @@ fn hint(setting: Setting) -> &'static str {
         Setting::SdhltToolsDir => "The map compiler: the folder with sdHLCSG_x64.exe, sdHLBSP_x64.exe, sdHLVIS_x64.exe and sdHLRAD_x64.exe.",
         Setting::CstrikeDir => r"The game's cstrike folder, such as ...\common\Half-Life\cstrike. Maps go in its maps folder.",
         Setting::Cs2Dir => r"The folder with CS2's game and content folders, such as ...\common\Counter-Strike Global Offensive. It needs the CS2 Workshop Tools.",
+    }
+}
+
+// Where to get what has to be in the folder
+fn links(setting: Setting) -> &'static [(&'static str, &'static str)] {
+    match setting {
+        Setting::DebugDir => &[],
+        Setting::SdhltToolsDir => &[("Download SDHLT", "https://github.com/seedee/SDHLT/releases/latest")],
+        Setting::CstrikeDir => &[("Counter-Strike on Steam", "https://store.steampowered.com/app/10/")],
+        Setting::Cs2Dir => &[
+            ("Counter-Strike 2 on Steam", "https://store.steampowered.com/app/730/"),
+            ("How to install the Workshop Tools", "https://developer.valvesoftware.com/wiki/Counter-Strike_2_Workshop_Tools/Installing_and_Launching_Tools"),
+        ],
     }
 }
 
@@ -364,6 +386,27 @@ mod tests {
         assert_eq!(field(&mut tab, Setting::Cs2Dir).text, r"C:\it's new\");
         assert_eq!(field(&mut tab, Setting::CstrikeDir).text, "theirs");
         assert!(fs::read_to_string(settings_file(&dir.0)).unwrap().contains("NEWER=1"));
+    }
+
+    #[test]
+    fn clicking_a_link_opens_its_page() {
+        let dir = TestDir::new();
+        for (text, url) in Setting::ALL.into_iter().flat_map(links) {
+            let (mut tab, ctx) = (dir.tab(), egui::Context::default());
+            let texts = frame(&ctx, &mut tab, false, 0.0, vec![]);
+            let link = texts.iter().find(|(drawn, _)| drawn == text).unwrap().1;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 2000.0))), time: Some(1.0), events: click(link), ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| tab.show(ui, false, &|_, _| None));
+            });
+            let opened: Vec<&str> = output.platform_output.commands.iter().filter_map(|command| match command {
+                egui::OutputCommand::OpenUrl(open) => Some(open.url.as_str()),
+                _ => None,
+            }).collect();
+            assert_eq!(opened, [*url]);
+        }
     }
 
     #[test]
