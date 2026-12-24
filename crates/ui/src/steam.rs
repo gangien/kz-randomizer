@@ -48,7 +48,7 @@ pub fn apply_style(ctx: &egui::Context) {
 }
 
 pub fn header_frame() -> egui::Frame {
-    egui::Frame::new().fill(HEADER).inner_margin(Margin::symmetric(16, 10))
+    egui::Frame::new().fill(HEADER).inner_margin(Margin { left: 8, right: 16, top: 8, bottom: 0 })
 }
 
 pub fn title(text: &str) -> RichText {
@@ -70,17 +70,39 @@ pub fn section<R>(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egu
     result
 }
 
-// One of the tabs in the header. The open one has a line under it.
+// The row of tabs. They stand on a line that only the open one interrupts, because it's part of the page below.
+pub fn tab_bar(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui)) {
+    let line = ui.painter().add(egui::Shape::Noop);
+    let row = ui.with_layout(egui::Layout::left_to_right(egui::Align::Max), |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        contents(ui);
+    }).response.rect;
+    let across = ui.clip_rect().x_range();
+    ui.painter().set(line, egui::Shape::hline(across, row.bottom() - 0.5, Stroke::new(1.0, BUTTON)));
+}
+
 pub fn tab(ui: &mut egui::Ui, text: &str, open: bool) -> egui::Response {
     ui.scope(|ui| {
+        ui.spacing_mut().button_padding.x = 18.0;
         let widgets = &mut ui.visuals_mut().widgets;
-        for (widget, color) in [(&mut widgets.inactive, TEXT), (&mut widgets.hovered, Color32::WHITE), (&mut widgets.active, Color32::WHITE)] {
-            widget.fg_stroke.color = if open { ACCENT } else { color };
+        for (widget, fill, color) in [
+            (&mut widgets.inactive, PANEL, TEXT.gamma_multiply(0.75)),
+            (&mut widgets.hovered, BUTTON, Color32::WHITE),
+            (&mut widgets.active, BUTTON, Color32::WHITE),
+        ] {
+            widget.weak_bg_fill = if open { BACKGROUND } else { fill };
+            widget.fg_stroke.color = if open { Color32::WHITE } else { color };
+            widget.bg_stroke = Stroke::new(1.0, BUTTON);
+            widget.corner_radius = CornerRadius { nw: 5, ne: 5, sw: 0, se: 0 };
+            widget.expansion = 0.0;
         }
-        let text = RichText::new(text).size(14.0).strong();
-        let tab = ui.add(egui::Button::new(text).frame(false).min_size(egui::vec2(0.0, 36.0)));
+        // The open one is a bit higher
+        let height = if open { 34.0 } else { 30.0 };
+        let tab = ui.add(egui::Button::new(RichText::new(text).size(14.0)).min_size(egui::vec2(0.0, height)));
         if open {
-            ui.painter().hline(tab.rect.x_range(), tab.rect.bottom() - 2.0, Stroke::new(2.0, ACCENT));
+            let inside = tab.rect.shrink2(egui::vec2(1.0, 0.0));
+            ui.painter().rect_filled(inside.with_min_y(inside.bottom() - 2.0), 0.0, BACKGROUND);
+            ui.painter().hline(tab.rect.shrink(4.0).x_range(), tab.rect.top() + 1.0, Stroke::new(2.0, ACCENT));
         }
         tab
     }).inner

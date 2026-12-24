@@ -9,7 +9,7 @@ use super::jump_generator::{JumpContext, JumpGenerator};
 const REROUTES_PER_CELL: usize = 40;
 const CELL: i32 = 32*4;
 
-const STEP_UP: i32 = WALL_THICKNESS;
+const STEP_UP: i32 = 40;
 
 pub struct ColumnGenerator;
 
@@ -45,9 +45,13 @@ impl JumpGenerator for ColumnGenerator {
             row.fill(-1);
         }
         ColumnGenerator::fill_maze(_ctx, &mut grid);
+        let mut heights = vec![0; width * height];
+        for i in 1.. (width * height) as usize {
+            heights[i] = heights[i-1] + ColumnGenerator::get_step_up(_ctx);
+        }
         for y in 0..height as i32 {
             for x in 0..width as i32 {
-                let cur = grid[y as usize][x as usize] * STEP_UP; // TODO make it vary in height?
+                let cur = heights[grid[y as usize][x as usize] as usize];
                 if(cur > 0) {
                     let p = IntraSegmentPoint{x: x * CELL + CELL / 2, y: y * CELL + CELL / 2, z: 0};
                     _ctx.map_il.jump_blocks.push(Block {
@@ -57,7 +61,6 @@ impl JumpGenerator for ColumnGenerator {
                         group_id: _ctx.segment_index.to_string(),
                     });
                 }
-                // The exit is on top of the highest column
                 if cur > end.z {
                     end = IntraSegmentPoint{x: x * CELL + CELL * 3 / 4, y: y * CELL + CELL * 3 / 4, z: cur};
                 }
@@ -86,7 +89,6 @@ impl ColumnGenerator {
             reroutes += 1;
             path.reverse();
             let (mut x, mut y) = path[path.len() - 1];
-            // Any neighbour, also a diagonal one. The gaps between the columns are wide enough for that.
             x += ctx.rng.range(-1, 1);
             y += ctx.rng.range(-1, 1);
             if let Some(neighbour) = path.iter().position(|cell| *cell == (x, y)) {
@@ -97,5 +99,9 @@ impl ColumnGenerator {
         for (i, (x, y)) in path.into_iter().enumerate() {
             grid[y as usize][x as usize] = i as i32;
         }
+    }
+
+    fn get_step_up(ctx: &mut JumpContext) -> i32 {
+        STEP_UP / (1 + ctx.rng.weighted(&[50, 50, 50,50]) as i32)
     }
 }

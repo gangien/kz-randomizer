@@ -13,6 +13,14 @@ pub trait Rng {
     fn chance(&mut self, p: f64) -> bool {
         self.next_f64() < p
     }
+    fn flip(&mut self) -> bool {self.chance(0.5)}
+    fn weighted(&mut self, weights: &[i32]) -> usize {
+        let mut roll = self.range(0, weights.iter().sum::<i32>() - 1);
+        weights.iter().position(|weight| {
+            roll -= weight;
+            roll < 0
+        }).unwrap()
+    }
 }
 
 pub struct SplitMix64 { state: u64 }

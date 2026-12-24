@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use kz_randomizer_core::pipeline::{build_map, load_command, BuildRequest};
+use kz_randomizer_core::progress::Progress;
 use kz_randomizer_core::settings::{InputSettings, VERSION};
 
 fn main() -> ExitCode {
@@ -20,7 +21,15 @@ fn main() -> ExitCode {
     };
 
     println!("settings = {:?}", request.settings);
-    match build_map(&request, |progress| println!("{progress}")) {
+    if let Some(warning) = InputSettings::version_warning(&request.settings_b64) {
+        eprintln!("warning: {warning}");
+    }
+    let on_progress = |progress| match progress {
+        // The build already printed this
+        Progress::Output(_) => {}
+        progress => println!("{progress}"),
+    };
+    match build_map(&request, on_progress) {
         Ok(built) => {
             println!("Done: the map is at {}", built.installed.display());
             println!("To play it, type this in the game's console: {}", load_command(&built.installed));

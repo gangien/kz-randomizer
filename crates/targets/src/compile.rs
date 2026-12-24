@@ -1,7 +1,7 @@
 use std::env;
 use std::error::Error;
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
@@ -131,13 +131,13 @@ impl Target for GoldSrc {
         let dir = build_dir.source();
         for (tool, exe, extra) in SDHLT_STEPS {
             on_progress(Progress::Compiling(tool));
-            let status = Command::new(self.sdhlt_tools_dir.join(exe))
+            let mut command = Command::new(self.sdhlt_tools_dir.join(exe));
+            command
                 .args(extra)
                 // A name that starts with - would be an option without the folder
                 .arg(format!(".\\{map_name}.map"))
-                .current_dir(dir)
-                .status()
-                .map_err(|e| format!("couldn't start {exe}: {e}"))?;
+                .current_dir(dir);
+            let status = run_tool(command, None, on_progress).map_err(|e| format!("couldn't run {exe}: {e}"))?;
 
             if !status.success() {
                 return Err(format!("{exe} failed: {status}{}", last_lines(&dir.join(format!("{map_name}.err")))).into());
@@ -244,7 +244,7 @@ impl Target for Source2 {
             .env("TEMP", &temp)
             .env("TMP", &temp)
             .current_dir(&maps);
-        let status = run_with_log(&mut command, &log).map_err(|e| format!("couldn't run resourcecompiler.exe: {e}"))?;
+        let status = run_tool(command, Some(&log), on_progress).map_err(|e| format!("couldn't run resourcecompiler.exe: {e}"))?;
         // It can skip a map and still exit as if it worked
         if !status.success() || !compiled.exists() {
             return Err(format!("resourcecompiler.exe failed: {status}{}", last_lines(&log)).into());
@@ -287,17 +287,46 @@ fn install_map(compiled: &Path, to: PathBuf) -> Result<PathBuf, TargetError> {
     Ok(to)
 }
 
-// Shows what a tool prints, and saves it too
-fn run_with_log(command: &mut Command, log: &Path) -> io::Result<ExitStatus> {
-    let mut log = File::create(log)?;
-    let mut child = command.stdout(Stdio::piped()).spawn()?;
-    for line in BufReader::new(child.stdout.take().unwrap()).split(b'\n') {
-        let mut line = line?;
-        line.push(b'\n');
-        let _ = io::stdout().write_all(&line);
-        log.write_all(&line)?;
+// Prints what a tool prints and passes it on, and can save it too. That's both its normal output and its errors.
+fn run_tool(mut command: Command, log: Option<&Path>, on_progress: &mut dyn FnMut(Progress)) -> io::Result<ExitStatus> {
+    let mut log = log.map(File::create).transpose()?;
+    let (mut output, input) = io::pipe()?;
+    let mut child = command.stdout(input.try_clone()?).stderr(input).spawn()?;
+    // The output only ends when nothing can write to it any more, and the command still could
+    drop(command);
+
+    let mut buffer = [0; 4096];
+    let mut unread = vec![];
+    loop {
+        let size = output.read(&mut buffer)?;
+        if size == 0 {
+            break;
+        }
+        let mut terminal = io::stdout();
+        let _ = terminal.write_all(&buffer[..size]).and_then(|_| terminal.flush());
+        if let Some(log) = &mut log {
+            log.write_all(&buffer[..size])?;
+        }
+        unread.extend_from_slice(&buffer[..size]);
+        let text = take_text(&mut unread);
+        if !text.is_empty() {
+            on_progress(Progress::Output(text));
+        }
+    }
+    if !unread.is_empty() {
+        on_progress(Progress::Output(String::from_utf8_lossy(&unread).into_owned()));
     }
     child.wait()
+}
+
+// Everything up to a letter that isn't complete yet
+fn take_text(bytes: &mut Vec<u8>) -> String {
+    let end = match std::str::from_utf8(bytes) {
+        Err(e) if e.error_len().is_none() => e.valid_up_to(),
+        _ => bytes.len(),
+    };
+    let rest = bytes.split_off(end);
+    String::from_utf8_lossy(&std::mem::replace(bytes, rest)).into_owned()
 }
 
 // The end of a tool's log, which is where the reason it failed is. Starts with a line break, and is empty without a log.
@@ -445,6 +474,42 @@ mod tests {
                 assert_eq!(fs::read_to_string(&installed).unwrap(), contents);
             }
         }
+    }
+
+    #[test]
+    fn everything_a_tool_prints_is_passed_on_and_saved() {
+        let dir = tempdir().unwrap();
+        let log = dir.path().join("a.log");
+        let command = || {
+            let (shell, option) = if cfg!(windows) { ("cmd", "/C") } else { ("sh", "-c") };
+            let mut command = Command::new(shell);
+            command.args([option, "echo first&& echo second>&2&& echo third&& exit 3"]);
+            command
+        };
+        for log in [Some(log.as_path()), None] {
+            let mut printed = String::new();
+            let status = run_tool(command(), log, &mut |progress| match progress {
+                Progress::Output(text) => printed += &text,
+                other => panic!("{other:?}"),
+            }).unwrap();
+            assert_eq!(status.code(), Some(3));
+            assert_eq!(printed.split_whitespace().collect::<Vec<_>>(), ["first", "second", "third"]);
+            if let Some(log) = log {
+                assert_eq!(fs::read_to_string(log).unwrap(), printed);
+            }
+        }
+        assert!(run_tool(Command::new(dir.path().join("missing")), None, &mut |_| {}).is_err());
+    }
+
+    #[test]
+    fn letters_are_not_cut_in_two() {
+        let mut bytes = "é".as_bytes()[..1].to_vec();
+        assert_eq!(take_text(&mut bytes), "");
+        bytes.extend([&"é".as_bytes()[1..], b"a"].concat());
+        assert_eq!((take_text(&mut bytes).as_str(), bytes.len()), ("éa", 0));
+        // Not every tool prints UTF-8
+        bytes.extend(b"\xe9a");
+        assert_eq!((take_text(&mut bytes).as_str(), bytes.len()), ("\u{fffd}a", 0));
     }
 
     #[test]

@@ -227,6 +227,16 @@ impl InputSettings {
         Self::from_bytes(&bytes)
     }
 
+    // A warning when a settings string comes from another version. It doesn't have to be one that works in this version.
+    pub fn version_warning(text: &str) -> Option<String> {
+        let bytes = URL_SAFE_NO_PAD.decode(text.trim()).ok().filter(|b| b.starts_with(MAGIC))?;
+        let &[major, minor, revision, build] = bytes.get(8..12)? else { return None };
+        if (major, minor, revision, build) == (VER_MAJOR, VER_MINOR, VER_REVISION, VER_BUILD) {
+            return None;
+        }
+        Some(format!("Made by version {major}.{minor}.{revision}, but this is {VERSION}. The same seed can give another map."))
+    }
+
     pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
         if b.len() < 12 {
             return Err(format!("settings string is too short: {} bytes, expected 12", b.len()));
@@ -458,6 +468,29 @@ mod tests {
         let other = InputSettings { major: 255, minor: 1, revision: 2, ..settings };
         let error = format!("these settings only work in version 255.1.2, and this is version {VERSION}");
         assert_eq!(InputSettings::from_base64(&other.to_base64()), Err(error));
+    }
+
+    #[test]
+    fn settings_from_another_version_give_a_warning() {
+        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
+        assert_eq!(InputSettings::version_warning(&format!(" {} ", settings.to_base64())), None);
+        for number in 0..4 {
+            let mut other = settings;
+            let changed = [&mut other.major, &mut other.minor, &mut other.revision, &mut other.build];
+            *changed.into_iter().nth(number).unwrap() ^= 1;
+            assert!(InputSettings::version_warning(&other.to_base64()).is_some(), "number {number} isn't checked");
+        }
+
+        // Also when this version can't use them, because of a generator it doesn't have or because they're locked
+        let mut newer = InputSettings { major: 255, minor: 1, revision: 2, generators: u32::MAX, ..settings };
+        newer.set_flag(InputFlags::MatchBuild, true);
+        assert!(InputSettings::from_base64(&newer.to_base64()).is_err());
+        let warning = InputSettings::version_warning(&newer.to_base64()).unwrap();
+        assert!(warning.contains("by version 255.1.2") && warning.contains(VERSION), "{warning}");
+
+        for not_settings in ["", "nonsense", &settings.to_base64()[..10], &URL_SAFE_NO_PAD.encode([1; 17])] {
+            assert_eq!(InputSettings::version_warning(not_settings), None, "{not_settings}");
+        }
     }
 
     #[test]

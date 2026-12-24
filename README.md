@@ -11,6 +11,7 @@ Public Beta:
 
 Public Release:
 - [ ] Updater
+- [ ] Remove many of the generators
 
 V2:
 - [ ] Difficulty setting

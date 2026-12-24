@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -9,6 +10,7 @@ use kz_randomizer_core::progress::Progress;
 use kz_randomizer_core::settings::{GameType, GeneratorType, InputFlags, InputSettings, Length, MapType, MIN_JUMP_SEGMENTS, VERSION};
 
 use crate::env_tab::EnvTab;
+use crate::output_window::OutputWindow;
 use crate::{hammer, steam};
 
 enum Message {
@@ -22,6 +24,10 @@ enum Status {
     Done(Built),
     Failed(String),
 }
+
+const DEFAULT_JUMP_SEGMENTS: u8 = 10;
+// The ones that are on when the program starts
+const DEFAULT_GENERATORS: [GeneratorType; 4] = [GeneratorType::Wander, GeneratorType::Column, GeneratorType::Evolve, GeneratorType::Bhop];
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -39,13 +45,19 @@ pub struct LauncherApp {
     map_name: String,
     status: Status,
     launch_error: Option<String>,
+    // Only for debug builds, until it's closed
+    output: Option<OutputWindow>,
+    icon: Arc<egui::IconData>,
 }
 
 impl LauncherApp {
-    pub fn new(ctx: &egui::Context) -> Self {
+    pub fn new(ctx: &egui::Context, icon: Arc<egui::IconData>) -> Self {
         steam::apply_style(ctx);
         let flags = 1 << InputFlags::EmbedTextures as u32 | 1 << InputFlags::Timer as u32;
-        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 2, flags).unwrap();
+        let mut settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, DEFAULT_JUMP_SEGMENTS, flags).unwrap();
+        for generator in GeneratorType::ALL {
+            settings.set_generator(generator, DEFAULT_GENERATORS.contains(&generator));
+        }
         LauncherApp {
             tab: Tab::Map,
             env_tab: EnvTab::new(),
@@ -56,10 +68,13 @@ impl LauncherApp {
             map_name: "out".to_string(),
             status: Status::Idle,
             launch_error: None,
+            output: None,
+            icon,
         }
     }
 
     fn start_build(&mut self, request: BuildRequest) {
+        self.output = request.debug.then(|| OutputWindow::new(&request.file_name().unwrap_or_default(), self.icon.clone()));
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             let result = build_map(&request, |progress| {
@@ -149,12 +164,17 @@ impl LauncherApp {
         }
 
         ui.label("Settings string");
-        let text = egui::TextEdit::singleline(&mut self.settings_text).desired_width(f32::INFINITY);
-        if ui.add(text).changed() {
-            if let Ok(settings) = InputSettings::from_base64(&self.settings_text) {
-                self.settings = settings;
+        ui.vertical(|ui| {
+            let text = egui::TextEdit::singleline(&mut self.settings_text).desired_width(f32::INFINITY);
+            if ui.add(text).changed() {
+                if let Ok(settings) = InputSettings::from_base64(&self.settings_text) {
+                    self.settings = settings;
+                }
             }
-        }
+            if let Some(warning) = InputSettings::version_warning(&self.settings_text) {
+                ui.add(egui::Label::new(steam::small(&warning).color(ui.visuals().error_fg_color)).wrap());
+            }
+        });
         ui.end_row();
     }
 
@@ -165,7 +185,7 @@ impl LauncherApp {
             if ui.button("New").clicked() {
                 self.seed = time_seed().to_string();
             }
-            ui.checkbox(&mut self.debug, "Debug").on_hover_text("Keeps the files of the build. CS 1.6 maps are built right in the folder for debug files, which is in the Env Settings tab. The files of CS2 maps are kept for a day.");
+            ui.checkbox(&mut self.debug, "Debug").on_hover_text("Shows everything the build prints in a window of its own, and keeps the files of the build. CS 1.6 maps are built right in the folder for debug files, which is in the Env Settings tab. The files of CS2 maps are kept for a day.");
         });
         ui.end_row();
 
@@ -241,11 +261,7 @@ impl LauncherApp {
         match &self.status {
             Status::Idle | Status::Building { .. } => {}
             Status::Done(built) => {
-                let mut text = format!("Done: the map is at {}. To play it, type this in the game's console: {}", built.installed.display(), load_command(&built.installed));
-                if let Some(files) = &built.files {
-                    text += &format!("\nThe files of this build are in {}", files.display());
-                }
-                ui.add(egui::Label::new(text).wrap());
+                ui.add(egui::Label::new(done_text(built)).wrap());
                 if let Some(e) = &self.launch_error {
                     ui.add(egui::Label::new(egui::RichText::new(format!("could not launch the game: {e}")).color(ui.visuals().error_fg_color)).wrap());
                 }
@@ -264,14 +280,22 @@ impl LauncherApp {
                 self.tab = tab;
                 self.env_tab.refresh();
             }
-            ui.add_space(8.0);
         }
     }
 
     fn check_build(&mut self) {
         while let Status::Building { receiver, progress } = &mut self.status {
             self.status = match receiver.try_recv() {
+                Ok(Message::Progress(Progress::Output(text))) => {
+                    if let Some(output) = &mut self.output {
+                        output.add(&text);
+                    }
+                    continue;
+                }
                 Ok(Message::Progress(latest)) => {
+                    if let Some(output) = &mut self.output {
+                        output.add_step(&latest.to_string());
+                    }
                     *progress = Some(latest);
                     continue;
                 }
@@ -280,6 +304,13 @@ impl LauncherApp {
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => Status::Failed("the build stopped unexpectedly".to_string()),
             };
+            if let Some(output) = &mut self.output {
+                match &self.status {
+                    Status::Done(built) => output.add_step(&done_text(built)),
+                    Status::Failed(message) => output.add_step(&format!("Failed: {message}")),
+                    Status::Idle | Status::Building { .. } => {}
+                }
+            }
         }
     }
 }
@@ -293,8 +324,9 @@ impl eframe::App for LauncherApp {
             self.env_tab.refresh();
         }
 
-        egui::TopBottomPanel::top("header").frame(steam::header_frame()).show(ctx, |ui| {
-            ui.horizontal(|ui| {
+        egui::TopBottomPanel::top("header").frame(steam::header_frame()).show_separator_line(false).show(ctx, |ui| {
+            steam::tab_bar(ui, |ui| {
+                ui.set_min_height(34.0);
                 self.tabs(ui);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(steam::version(VERSION)));
             });
@@ -322,6 +354,10 @@ impl eframe::App for LauncherApp {
             });
         });
 
+        if self.output.as_mut().is_some_and(|output| !output.show(ctx)) {
+            self.output = None;
+        }
+
         if building {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         }
@@ -335,6 +371,14 @@ fn choose_folder(frame: &eframe::Frame, title: &str, start: Option<&Path>) -> Op
         dialog = dialog.set_directory(start);
     }
     dialog.pick_folder()
+}
+
+fn done_text(built: &Built) -> String {
+    let mut text = format!("Done: the map is at {}. To play it, type this in the game's console: {}", built.installed.display(), load_command(&built.installed));
+    if let Some(files) = &built.files {
+        text += &format!("\nThe files of this build are in {}", files.display());
+    }
+    text
 }
 
 fn game_name(game_type: GameType) -> &'static str {
