@@ -3,21 +3,33 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use kz_generators::map_il_generator::MapGenerator;
-use kz_generators::settings::{GameType, InputSettings};
+use kz_generators::settings::{seed_to_base64, GameType, InputSettings};
 use kz_map_il::map_il::MapIL;
 use kz_targets::build_dir::BuildDir;
 use kz_targets::compile::{GoldSrc, Source2, Target, TargetError};
 use kz_targets::config::load_env;
 use kz_targets::progress::Progress;
 
+// In a map name, this stands for the seed in base64
+pub const SEED_TEMPLATE: &str = "{seed}";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildRequest {
     pub settings: InputSettings,
     pub seed: u64,
+    // Can have SEED_TEMPLATE in it
     pub map_name: String,
     pub settings_b64: String,
     // Keeps the files of the build. CS 1.6 maps are also built right in tmp instead of a temporary folder.
     pub debug: bool,
+}
+
+impl BuildRequest {
+    // The map name with everything filled in, without an ending
+    pub fn file_name(&self) -> Result<String, BuildError> {
+        let name = self.map_name.replace(SEED_TEMPLATE, &seed_to_base64(self.seed));
+        if is_valid_map_name(&name) { Ok(name) } else { Err(BuildError::MapName(self.map_name.clone())) }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +55,7 @@ impl fmt::Display for BuildError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             BuildError::Config(e) => write!(f, "config: {e}"),
-            BuildError::MapName(name) => write!(f, "map name can only use letters, numbers, _ and -, got {name:?}"),
+            BuildError::MapName(name) => write!(f, "map name can only use letters, numbers, _, - and {SEED_TEMPLATE}, got {name:?}"),
             BuildError::Check(e) => write!(f, "could not start the build: {e}"),
             BuildError::Generate(e) => write!(f, "could not generate the map: {e}"),
             BuildError::WriteMap(e) => write!(f, "could not write the map: {e}"),
@@ -62,9 +74,7 @@ pub fn generate(request: &BuildRequest) -> Result<MapIL, BuildError> {
 }
 
 pub fn build_map(request: &BuildRequest, on_progress: impl FnMut(Progress)) -> Result<Built, BuildError> {
-    if !is_valid_map_name(&request.map_name) {
-        return Err(BuildError::MapName(request.map_name.clone()));
-    }
+    request.file_name()?;
     let target = target_for(request).map_err(BuildError::Config)?;
     build_for(target.as_ref(), request, on_progress)
 }
@@ -78,7 +88,7 @@ fn target_for(request: &BuildRequest) -> Result<Box<dyn Target>, String> {
 }
 
 fn build_for(target: &dyn Target, request: &BuildRequest, mut on_progress: impl FnMut(Progress)) -> Result<Built, BuildError> {
-    let map_name = &request.map_name;
+    let map_name = &request.file_name()?;
     target.check().map_err(BuildError::Check)?;
 
     on_progress(Progress::Generating);
@@ -113,7 +123,7 @@ pub fn launch_cs2(installed: &Path) -> Result<(), String> {
     Source2::from_env()?.launch(&loaded_name(installed)).map_err(|e| e.to_string())
 }
 
-pub fn is_valid_map_name(name: &str) -> bool {
+fn is_valid_map_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
@@ -281,9 +291,9 @@ mod tests {
     #[test]
     fn a_seed_keeps_giving_the_same_map() {
         let saved_maps = [
-            (GameType::CS16, 0x9ad1286726f96d47),
-            (GameType::CS2KZ, 0x8db5c38872ab031a),
-            (GameType::CS2Vanilla, 0x9df231800cb6392c),
+            (GameType::CS16, 0x856a1c9ac2a72ebd),
+            (GameType::CS2KZ, 0x917c4821c48855dc),
+            (GameType::CS2Vanilla, 0x6fa27acb92e24137),
         ];
         for (game_type, saved) in saved_maps {
             let map_il = generate_without_version(&request(game_type, 2, every_flag(), 1234));
@@ -400,6 +410,21 @@ mod tests {
             assert_eq!(map.matches("\"func_brush\"\n\"Solidity\" \"string\" \"1\"").count(), zones * 2 + backgrounds, "the pads shouldn't be solid");
             assert!(!map.contains("timer_mapping_api_version"));
         }
+    }
+
+    #[test]
+    fn a_map_name_can_have_the_seed_in_it() {
+        let named = |map_name: &str, seed| BuildRequest { map_name: map_name.to_string(), ..request(GameType::CS16, 1, FEWEST_FLAGS, seed) };
+        assert_eq!(named("kz_{seed}", 1234).file_name().unwrap(), "kz_0gQAAAAAAAA");
+        assert_eq!(named("{seed}-{seed}", 0).file_name().unwrap(), "AAAAAAAAAAA-AAAAAAAAAAA");
+        assert_eq!(named("kz_seed", 1234).file_name().unwrap(), "kz_seed");
+        assert!((0..1000).all(|i| named("{seed}", u64::MAX / 1000 * i).file_name().is_ok()));
+        for wrong in ["{Seed}", "{seed", "kz_{length}", "{}"] {
+            assert_eq!(named(wrong, 1).file_name().unwrap_err().to_string(), format!("map name can only use letters, numbers, _, - and {{seed}}, got {wrong:?}"));
+        }
+
+        let built = build_for(&fake_target("nothing"), &named("kz_{seed}", 1234), |_| {}).unwrap();
+        assert_eq!(load_command(&built.installed), "map kz_0gQAAAAAAAA");
     }
 
     #[test]

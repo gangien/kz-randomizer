@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::ops::Add;
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use crate::segment::{start_name, Segment, SegmentDimension, SegmentIndex, SegmentPoint, SEGMENT_UNIT};
 use crate::map_check::check_map;
 use kz_map_il::map_il::{Block, BlockType, MapIL};
@@ -17,6 +17,7 @@ mod start_segment;
 mod strafe_segment;
 
 pub const ZONE_SIDE: i32 = 96;
+pub const WALL_THICKNESS: i32 = 32;
 
 pub struct MapGenerator {
     pub settings: InputSettings,
@@ -204,10 +205,9 @@ fn timer_zone(arrival: Point, side: i32, height: i32, segment_index: usize) -> B
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jump_generators::ALL;
     use crate::jump_generators::jump_generator::JumpGenerator;
     use crate::jump_generators::wander_generator::WanderGenerator;
-    use crate::settings::{GameType, InputFlags, Length, MapType};
+    use crate::settings::{GameType, GeneratorType, InputFlags, Length, MapType};
     use kz_map_il::map_il::Direction;
 
     // Runs `make` on an empty map
@@ -257,6 +257,23 @@ mod tests {
         map_il.teleport_destination.iter().find(|d| d.name == name).map(|d| d.origin)
     }
 
+    // Every line in the start room that faces west, read from north to south. Letters that aren't next to each other are on
+    // lines of their own.
+    fn algorithm_list(map_il: &MapIL) -> Vec<String> {
+        let start_room = (SegmentIndex::Start as usize).to_string();
+        let mut lines: Vec<(Point, String)> = vec![];
+        for text in map_il.text_blocks.iter().filter(|t| t.group_id == start_room && t.directions == HashSet::from([Direction::West])) {
+            match lines.last_mut() {
+                Some((end, line)) if *end - Point { x: 0, y: text.size.h, z: 0 } == text.origin => {
+                    *end = text.origin;
+                    line.push(text.character);
+                }
+                _ => lines.push((text.origin, text.character.to_string())),
+            }
+        }
+        lines.into_iter().map(|(_, line)| line).collect()
+    }
+
     #[test]
     fn the_start_room_lists_the_algorithm_of_every_jump_room() {
         for (game_type, length) in GameType::ALL.into_iter().flat_map(|game_type| Length::ALL.map(|length| (game_type, length))) {
@@ -266,24 +283,12 @@ mod tests {
                 settings.set_length(length);
                 let map_il = MapGenerator::new(settings, seed, settings.to_base64()).generate_map().unwrap();
 
-                // Every line that faces west, read from north to south. Letters that aren't next to each other are on lines of their own.
-                let start_room = (SegmentIndex::Start as usize).to_string();
-                let mut lines: Vec<(Point, String)> = vec![];
-                for text in map_il.text_blocks.iter().filter(|t| t.group_id == start_room && t.directions == HashSet::from([Direction::West])) {
-                    match lines.last_mut() {
-                        Some((end, line)) if *end - Point { x: 0, y: text.size.h, z: 0 } == text.origin => {
-                            *end = text.origin;
-                            line.push(text.character);
-                        }
-                        _ => lines.push((text.origin, text.character.to_string())),
-                    }
-                }
-                let lines: Vec<String> = lines.into_iter().map(|(_, line)| line).collect();
+                let lines = algorithm_list(&map_il);
                 assert_eq!((lines[0].as_str(), lines.len()), ("Algorithm per section:", jump_segments as usize + 1));
 
                 for (i, line) in lines[1..].iter().enumerate() {
                     let name = line.strip_prefix(&format!("{}: ", i + 1)).unwrap();
-                    let generator = ALL.iter().find(|generator| generator.name() == name).unwrap();
+                    let generator = GeneratorType::ALL.map(GeneratorType::generator).into_iter().find(|generator| generator.name() == name).unwrap();
                     let floor = map_il.blocks.iter().find(|b| b.block_type == BlockType::Floor && b.group_id == i.to_string()).unwrap();
                     let room = Dimension::from(generator.room(game_type, length));
                     assert_eq!((floor.size.w, floor.size.h), (room.w - WALL_THICKNESS * 2, room.h - WALL_THICKNESS * 2), "{line}");
@@ -293,6 +298,44 @@ mod tests {
                 assert_eq!(places.len(), map_il.text_blocks.len(), "two letters are in the same place");
             }
         }
+    }
+
+    // The longest map with every other room on, and only these generators
+    fn generators_in_a_map(game_type: GameType, length: Length, seed: u64, chosen: &[GeneratorType]) -> HashSet<String> {
+        let flags = InputFlags::ALL.iter().map(|flag| 1 << *flag as u32).sum();
+        let mut settings = InputSettings::new(game_type, MapType::Simple, 0, game_type.max_jump_segments(length), flags).unwrap();
+        settings.set_length(length);
+        for generator in GeneratorType::ALL {
+            settings.set_generator(generator, chosen.contains(&generator));
+        }
+        let map_il = MapGenerator::new(settings, seed, settings.to_base64()).generate_map()
+            .unwrap_or_else(|e| panic!("{game_type:?}, {length:?}, seed {seed}, {chosen:?}: {e}"));
+        algorithm_list(&map_il)[1..].iter().map(|line| line.split_once(": ").unwrap().1.to_string()).collect()
+    }
+
+    fn names(generators: &[GeneratorType]) -> HashSet<String> {
+        generators.iter().map(|generator| generator.generator().name().to_string()).collect()
+    }
+
+    // The world also has enough space for the longest map with only the biggest rooms
+    #[test]
+    fn every_generator_can_make_a_whole_map() {
+        std::thread::scope(|scope| {
+            for (game_type, length) in GameType::ALL.into_iter().flat_map(|game_type| Length::ALL.map(|length| (game_type, length))) {
+                scope.spawn(move || for generator in GeneratorType::ALL.into_iter().filter(|generator| generator.supports(game_type)) {
+                    assert_eq!(generators_in_a_map(game_type, length, 1, &[generator]), names(&[generator]));
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn only_the_chosen_generators_make_rooms() {
+        let chosen = [GeneratorType::Column, GeneratorType::Rhythm, GeneratorType::Ghost];
+        assert_eq!(generators_in_a_map(GameType::CS16, Length::Min, 1, &chosen), names(&chosen));
+        assert_eq!(generators_in_a_map(GameType::CS2KZ, Length::Min, 1, &chosen), names(&[GeneratorType::Column]));
+        let most = GeneratorType::ALL.iter().filter(|generator| **generator != GeneratorType::Wander).copied().collect::<Vec<_>>();
+        assert!((0..5).all(|seed| generators_in_a_map(GameType::CS16, Length::Min, seed, &most).is_subset(&names(&most))));
     }
 
     #[test]
@@ -343,7 +386,7 @@ mod tests {
     #[test]
     fn players_arrive_in_the_timer_zones() {
         for seed in 0..300 {
-            let map_il = map_for(GameType::CS2KZ, Length::ALL[seed as usize % 4], seed);
+            let map_il = map_for(GameType::CS2KZ, Length::ALL[seed as usize % Length::ALL.len()], seed);
             let (start_zone, end_zone) = (map_il.start_zone.as_ref().unwrap(), map_il.end_zone.as_ref().unwrap());
             let (start, end) = (destination(&map_il, "seg0_start").unwrap(), destination(&map_il, END_START).unwrap());
             assert_eq!(destination(&map_il, "timer_start"), Some(start));

@@ -1,6 +1,6 @@
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType, Direction, Ladder};
-use crate::map_il_generator::ZONE_SIDE;
+use crate::map_il_generator::{WALL_THICKNESS, ZONE_SIDE};
 use crate::rng::Rng;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::settings::{GameType, Length};
@@ -110,10 +110,9 @@ impl JumpGenerator for EvolveGenerator {
 
     fn room(&self, _game_type: GameType, length: Length) -> SegmentDimension {
         match length {
-            Length::Min => SegmentDimension { w: 2, h: 3, d: 2 },
+            Length::Min => SegmentDimension { w: 2, h: 2, d: 1 },
             Length::Medium => SegmentDimension { w: 3, h: 3, d: 2 },
             Length::Long => SegmentDimension { w: 3, h: 4, d: 2 },
-            Length::Max => SegmentDimension { w: 4, h: 4, d: 2 },
         }
     }
 
@@ -163,6 +162,8 @@ enum Kind {
 const RANDOM_KINDS: [Kind; 9] = [Kind::Plain, Kind::Plain, Kind::Plain, Kind::Long, Kind::Long, Kind::Duck, Kind::Duck, Kind::Strafe, Kind::Ladder];
 // This many jumps in a row always have at least one of the kind, so there are enough of them, all over the course
 const REQUIRED_KINDS: [(Kind, usize); 4] = [(Kind::Long, 6), (Kind::Duck, 10), (Kind::Strafe, 10), (Kind::Ladder, 14)];
+// The shortest courses have ten jumps, so this gives them two long ones and one of each of the others
+const REQUIRED_IN_SHORT: [(Kind, usize); 4] = [(Kind::Long, 5), (Kind::Duck, 10), (Kind::Strafe, 10), (Kind::Ladder, 10)];
 const MOST_IN_A_ROW: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -340,6 +341,7 @@ struct Space<'a> {
     // The square of the furthest that someone could jump, for every height from `out_of_reach` down. This is checked so
     // often that it has to be quick.
     furthest: Vec<i32>,
+    required: [(Kind, usize); 4],
     stages: Vec<Stage>,
 }
 
@@ -351,11 +353,10 @@ impl<'a> Space<'a> {
         let sky = segment.origin.z + d - WALL_THICKNESS;
         let start = segment.player_start;
         let (fewest, most, stages, highest_platform) = match segment.segment_dimension.w * segment.segment_dimension.h {
-            ..=6 => (20, 24, 2, 544),
-            7..=9 => (30, 36, 4, 544),
+            ..=4 => (10, 14, 2, 320),
+            5..=9 => (30, 36, 4, 544),
             // Longer courses need more height to stay out of reach of their own start
-            10..=12 => (42, 48, 5, 640),
-            _ => (56, 64, 8, 720),
+            _ => (42, 48, 5, 640),
         };
         // Evolution prefers short courses, because they break fewer rules
         let fewest = rng.range(fewest, most - 2);
@@ -384,6 +385,7 @@ impl<'a> Space<'a> {
             clearance: rules.jump_clearance(),
             arrival: Rect::point(start.x, start.y).grown(ZONE_SIDE / 2),
             furthest: (0..out_of_reach - floor + d).map(|down| furthest(down).unwrap_or(-1)).collect(),
+            required: if most < 30 { REQUIRED_IN_SHORT } else { REQUIRED_KINDS },
             stages: (1..=stages).map(stage).collect(),
         }
     }
@@ -477,7 +479,7 @@ impl<'a> Space<'a> {
         while jumps < wanted {
             // The ones that have to come soon are first
             let since = |kind: Kind| genome.iter().rev().take_while(|gene| gene.kind != kind).map(jumps_of).sum::<usize>();
-            let due = REQUIRED_KINDS.iter().find(|(kind, within)| since(*kind) + 2 >= *within).map(|(kind, _)| *kind);
+            let due = self.required.iter().find(|(kind, within)| since(*kind) + 2 >= *within).map(|(kind, _)| *kind);
             // Only the third jump can be a long one without edge friction, because later ones have to start higher
             let is_low = genome.len() == 2 && rng.chance(LOW_LONG);
             let kind = due.unwrap_or_else(|| if is_low { Kind::Long } else { random_kind(rng) });
@@ -571,7 +573,7 @@ impl<'a> Space<'a> {
         let jump = course.stops.len() - 1;
         // The first jump between platforms doesn't count if someone could also go around it over the floor
         let counts = jump > 2 || course.stops[jump].top >= self.out_of_reach;
-        for (i, (required, within)) in REQUIRED_KINDS.iter().enumerate() {
+        for (i, (required, within)) in self.required.iter().enumerate() {
             if kind == *required && counts {
                 course.now.last[i] = jump;
             } else if jump - course.now.last[i] >= *within {
@@ -1429,9 +1431,9 @@ mod tests {
     static ROOMS: LazyLock<Vec<Room>> = LazyLock::new(|| {
         std::thread::scope(|scope| {
             let parts: Vec<_> = (0..8).map(|part| scope.spawn(move || {
-                (part..SEEDS * 4).step_by(8).map(|i| {
+                (part..SEEDS * 3).step_by(8).map(|i| {
                     // Every thread gets as many big rooms
-                    let (length, seed) = (Length::ALL[(i / 8 % 4) as usize], i / 32 * 8 + part);
+                    let (length, seed) = (Length::ALL[(i / 8 % 3) as usize], i / 24 * 8 + part);
                     let (map_il, start, exit) = make_map(length, seed);
                     Room::read(&map_il, "0", length, seed, start, exit)
                 }).collect::<Vec<Room>>()
@@ -1459,10 +1461,9 @@ mod tests {
             let jumps = room.places.len() - 1;
             // And how many of them are at least long, duck, strafe and ladder jumps
             let (expected, least) = match room.length {
-                Length::Min => (20..=24, [3, 2, 2, 1]),
+                Length::Min => (10..=14, [2, 1, 1, 1]),
                 Length::Medium => (30..=36, [5, 3, 3, 2]),
                 Length::Long => (42..=48, [7, 4, 4, 2]),
-                Length::Max => (56..=64, [9, 5, 5, 3]),
             };
             assert!(expected.contains(&jumps), "{}: {jumps} jumps", room.name());
 
@@ -1551,7 +1552,6 @@ mod tests {
             let limit = match room.length {
                 Length::Min | Length::Medium => 550,
                 Length::Long => 640,
-                Length::Max => 720,
             };
             assert!(highest <= limit, "{}: {highest}", room.name());
             let (up, down) = (room.jumps().filter(|(a, b)| b.solid.top > a.solid.top).count(), room.jumps().filter(|(a, b)| b.solid.top < a.solid.top).count());

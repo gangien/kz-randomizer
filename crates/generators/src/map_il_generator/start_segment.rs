@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE};
 use kz_map_il::map_il::{Block, BlockType, Direction, SpawnPoint, TeleportDestination};
 use crate::jump_generators::jump_generator::JumpContext;
 use crate::segment::{start_name, IntraSegmentPoint, Segment, SegmentDimension, SegmentIndex, SegmentPoint, SEGMENT_UNIT};
@@ -7,7 +7,7 @@ use crate::settings::InputFlags;
 use super::ladder_segment::LADDER_START;
 use super::long_jump_segment::LJ_START;
 use super::strafe_segment::STRAFE_START;
-use super::MapGenerator;
+use super::{MapGenerator, WALL_THICKNESS};
 
 // More than this many lines go in a second column
 const ALGORITHM_ROWS: usize = 13;

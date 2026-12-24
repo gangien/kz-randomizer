@@ -1,6 +1,6 @@
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType, Direction, Ladder};
-use crate::map_il_generator::ZONE_SIDE;
+use crate::map_il_generator::{WALL_THICKNESS, ZONE_SIDE};
 use crate::rng::Rng;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::settings::{GameType, Length};
@@ -15,9 +15,8 @@ use super::jump_physics::{air_time, sweep_hits, Rect};
 const STEP: i32 = 4;
 const BLOCK_HEIGHT: i32 = 16;
 const WALL_CLEARANCE: i32 = 16;
-// No platform or ladder is higher above the floor, so a fall takes less than 100 health
-const HIGHEST: i32 = 512;
-const HIGHEST_LADDER: i32 = 560;
+// How far the top of a ladder can be above the highest platforms
+const LADDER_ABOVE_HIGHEST: i32 = 48;
 // The first platform is a step up from the floor, and all others are too high to get on from there
 const FIRST_LOW: i32 = 32;
 const FIRST_HIGH: i32 = 40;
@@ -98,13 +97,12 @@ impl JumpGenerator for MissionGenerator {
     }
 
     fn room(&self, _game_type: GameType, length: Length) -> SegmentDimension {
-        let (w, h) = match length {
-            Length::Min => (3, 3),
-            Length::Medium => (3, 4),
-            Length::Long => (5, 5),
-            Length::Max => (6, 6),
+        let (w, h, d) = match length {
+            Length::Min => (2, 2, 1),
+            Length::Medium => (3, 4, 2),
+            Length::Long => (5, 5, 2),
         };
-        SegmentDimension { w, h, d: 2 }
+        SegmentDimension { w, h, d }
     }
 
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String> {
@@ -154,15 +152,16 @@ struct Recipe {
     duck: usize,
     strafe: usize,
     ladder: usize,
+    // How high above the floor platforms can be. A fall from there takes less than 100 health.
+    highest: i32,
 }
 
 impl Recipe {
     fn for_room(room: SegmentDimension) -> Recipe {
         match room.w * room.h {
-            ..=9 => Recipe { jumps: (24, 28), forks: (2, 3), long: 4, duck: 2, strafe: 2, ladder: 1 },
-            10..=12 => Recipe { jumps: (30, 36), forks: (3, 5), long: 5, duck: 3, strafe: 3, ladder: 2 },
-            13..=25 => Recipe { jumps: (48, 54), forks: (5, 7), long: 8, duck: 5, strafe: 5, ladder: 3 },
-            _ => Recipe { jumps: (69, 78), forks: (7, 9), long: 12, duck: 7, strafe: 7, ladder: 4 },
+            ..=4 => Recipe { jumps: (10, 14), forks: (1, 2), long: 2, duck: 1, strafe: 1, ladder: 1, highest: 320 },
+            5..=12 => Recipe { jumps: (30, 36), forks: (3, 5), long: 5, duck: 3, strafe: 3, ladder: 2, highest: 512 },
+            _ => Recipe { jumps: (48, 54), forks: (5, 7), long: 8, duck: 5, strafe: 5, ladder: 3, highest: 512 },
         }
     }
 }
@@ -312,7 +311,7 @@ impl Mission {
         if !mission.is_spread() {
             return None;
         }
-        mission.tops = (0..HEIGHT_ATTEMPTS).find_map(|_| mission.choose_heights(rng))?;
+        mission.tops = (0..HEIGHT_ATTEMPTS).find_map(|_| mission.choose_heights(rng, recipe.highest))?;
         Some(mission)
     }
 
@@ -519,9 +518,9 @@ impl Mission {
     }
 
     // The route starts low, and goes up and down on its way to the top, so later parts can be above earlier ones
-    fn choose_heights(&self, rng: &mut dyn Rng) -> Option<Vec<i32>> {
-        let limits = self.height_limits();
-        let (low_nodes, top) = (rng.range(1, 5) as f64, rng.range(HIGHEST - 44, HIGHEST) as f64);
+    fn choose_heights(&self, rng: &mut dyn Rng, highest: i32) -> Option<Vec<i32>> {
+        let limits = self.height_limits(highest);
+        let (low_nodes, top) = (rng.range(1, 5) as f64, rng.range(highest - 44, highest) as f64);
         let mut tops = vec![0; self.nodes];
         for node in self.pieces().concat() {
             let jump = self.jump_to(node)?;
@@ -531,7 +530,7 @@ impl Mission {
             between(tops[jump.from] + least, tops[jump.from] + most);
             if jump.kind == Kind::FromLadder {
                 // Too high to get there without the ladder
-                between(tops[self.jump_to(jump.from)?.from] + LADDER_LOW_GAIN, HIGHEST);
+                between(tops[self.jump_to(jump.from)?.from] + LADDER_LOW_GAIN, highest);
             }
             let total = |way: &[Jump]| way.iter().fold((0, 0), |(least, most), jump| (least + jump.kind.rises().0, most + jump.kind.rises().1));
             if jump.route == Route::Second {
@@ -556,14 +555,14 @@ impl Mission {
     }
 
     // The lowest and highest every node can be, so all jumps after it are still possible
-    fn height_limits(&self) -> Vec<(i32, i32)> {
-        let mut limits = vec![(OTHERS_LOW, HIGHEST); self.nodes];
+    fn height_limits(&self, highest: i32) -> Vec<(i32, i32)> {
+        let mut limits = vec![(OTHERS_LOW, highest); self.nodes];
         limits[FLOOR] = (0, 0);
         for node in (1..self.nodes).rev() {
             let (mut low, mut high) = limits[node];
             match self.jump_to(node).map(|jump| jump.kind) {
                 Some(Kind::First) => (low, high) = Kind::First.rises(),
-                Some(Kind::ToLadder) => high = HIGHEST_LADDER,
+                Some(Kind::ToLadder) => high = highest + LADDER_ABOVE_HIGHEST,
                 _ => {}
             }
             for next in self.jumps.iter().filter(|next| next.from == node) {
@@ -572,7 +571,7 @@ impl Mission {
                 if next.kind == Kind::ToLadder {
                     // From any lower, the ladder would be too high to grab
                     low = low.max(LADDER_FROM_FLOOR - LADDER_START);
-                    let landing = self.jumps.iter().find(|landing| landing.from == next.to).map_or(HIGHEST, |landing| limits[landing.to].1);
+                    let landing = self.jumps.iter().find(|landing| landing.from == next.to).map_or(highest, |landing| limits[landing.to].1);
                     high = high.min(landing - LADDER_LOW_GAIN);
                 }
             }
@@ -1627,10 +1626,9 @@ mod tests {
     fn every_route_has_every_kind_of_jump() {
         check_rooms(|room| {
             let (fewest, most, kinds) = match room.name.split(',').next().unwrap() {
-                "Min" => (24, 28, [4, 2, 2, 1]),
+                "Min" => (10, 14, [2, 1, 1, 1]),
                 "Medium" => (30, 36, [5, 3, 3, 2]),
-                "Long" => (48, 54, [8, 5, 5, 3]),
-                _ => (69, 78, [12, 7, 7, 4]),
+                _ => (48, 54, [8, 5, 5, 3]),
             };
             let jumps = room.fewest(|_| true);
             assert!((fewest..=most).contains(&jumps), "{}: the shortest route is {jumps} jumps", room.name);
@@ -1714,10 +1712,9 @@ mod tests {
         check_rooms(|room| {
             let forks = room.forks();
             let (fewest, most) = match room.name.split(',').next().unwrap() {
-                "Min" => (2, 3),
+                "Min" => (1, 2),
                 "Medium" => (3, 5),
-                "Long" => (5, 7),
-                _ => (7, 9),
+                _ => (5, 7),
             };
             assert!((fewest..=most).contains(&forks.len()), "{}: {} forks", room.name, forks.len());
             let mut sorts = std::collections::BTreeSet::new();
@@ -1975,7 +1972,7 @@ mod tests {
             assert_eq!(map_il, make_room(length, seed).0, "{}", room.name);
             orders.insert(room.jumps().iter().map(|jump| jump.kind).collect::<Vec<_>>());
         }
-        assert!(orders.len() >= 35, "only {} different orders of jumps", orders.len());
+        assert!(orders.len() >= 27, "only {} different orders of jumps", orders.len());
     }
 
     #[test]

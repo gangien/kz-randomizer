@@ -1,6 +1,7 @@
 use std::ops::Mul;
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType};
+use crate::map_il_generator::WALL_THICKNESS;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension, SEGMENT_UNIT};
 use crate::settings::{GameType, Length};
 use super::jump_generator::{JumpContext, JumpGenerator};
@@ -46,7 +47,7 @@ impl JumpGenerator for ColumnGenerator {
         ColumnGenerator::fill_maze(_ctx, &mut grid);
         for y in 0..height as i32 {
             for x in 0..width as i32 {
-                let cur = grid[y as usize][x as usize] * STEP_UP;
+                let cur = grid[y as usize][x as usize] * STEP_UP; // TODO make it vary in height?
                 if(cur > 0) {
                     let p = IntraSegmentPoint{x: x * CELL + CELL / 2, y: y * CELL + CELL / 2, z: 0};
                     _ctx.map_il.jump_blocks.push(Block {

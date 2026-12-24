@@ -1,5 +1,6 @@
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType, Direction, Ladder};
+use crate::map_il_generator::WALL_THICKNESS;
 use crate::rng::Rng;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::settings::{GameType, Length};
@@ -100,10 +101,9 @@ impl JumpGenerator for ChunksGenerator {
 
     fn room(&self, _game_type: GameType, length: Length) -> SegmentDimension {
         let (side, d) = match length {
-            Length::Min => (2, 2),
+            Length::Min => (2, 1),
             Length::Medium => (3, 2),
             Length::Long => (4, 2),
-            Length::Max => (5, 2),
         };
         SegmentDimension { w: side, h: side, d }
     }
@@ -294,24 +294,26 @@ struct Goal {
     jumps: (i32, i32),
     // A ladder counts when you jump off it
     kinds: [(Jump, i32); 4],
+    // Whether all of them have to be in both halves of the room. The shortest rooms have too few jumps for that.
+    in_both_halves: bool,
 }
 
 impl Goal {
     fn new(room: SegmentDimension) -> Goal {
         let (jumps, [longs, ducks, strafes, ladders]) = match room.w {
-            ..=2 => ((18, 22), [3, 2, 2, 2]),
+            ..=2 => ((10, 14), [2, 1, 1, 1]),
             3 => ((30, 36), [5, 3, 3, 2]),
-            4 => ((46, 54), [8, 5, 5, 3]),
-            _ => ((66, 76), [11, 7, 7, 4]),
+            _ => ((46, 54), [8, 5, 5, 3]),
         };
-        Goal { jumps, kinds: [(Jump::Long, longs), (Jump::Duck, ducks), (Jump::Strafe, strafes), (Jump::FromLadder, ladders)] }
+        let kinds = [(Jump::Long, longs), (Jump::Duck, ducks), (Jump::Strafe, strafes), (Jump::FromLadder, ladders)];
+        Goal { jumps, kinds, in_both_halves: room.w > 2 }
     }
 
     // Also counts one of each kind for the second half of the room, so nothing is only at the start
     fn missing(&self, route: &Route) -> [(Jump, i32); 4] {
         let half = (self.jumps.1 / 2 + 1) as usize;
         self.kinds.map(|(jump, wanted)| {
-            let is_late = route.stops.iter().skip(half).any(|stop| stop.jump == jump);
+            let is_late = !self.in_both_halves || route.stops.iter().skip(half).any(|stop| stop.jump == jump);
             (jump, (wanted - route.count(jump)).max(!is_late as i32))
         })
     }
@@ -324,7 +326,7 @@ impl Goal {
     // Whether every kind is in the first half of the room, once that's done
     fn starts_well(&self, route: &Route) -> bool {
         let half = route.length as usize / 2;
-        route.stops.len() <= half || self.kinds.iter().all(|(jump, _)| route.stops[..=half].iter().any(|stop| stop.jump == *jump))
+        !self.in_both_halves || route.stops.len() <= half || self.kinds.iter().all(|(jump, _)| route.stops[..=half].iter().any(|stop| stop.jump == *jump))
     }
 }
 
@@ -458,7 +460,8 @@ impl<'a> Course<'a> {
 
     // Where the end of the route would be if the course climbed evenly
     fn even_height(&self, route: &Route) -> i32 {
-        self.floor + FLOOR_REACH + CLIMB * route.jumps() / route.length
+        let highest = self.sky - self.rules.jump_clearance() - self.floor - FLOOR_REACH;
+        self.floor + FLOOR_REACH + CLIMB.min(highest) * route.jumps() / route.length
     }
 
     fn extend(&self, rng: &mut dyn Rng, route: &Route, piece: usize, side: Side, mirrored: bool, longs: &[f64]) -> Option<Route> {
@@ -1660,17 +1663,16 @@ mod tests {
             let hard = |low: f64| room.legs(Jump::Long).filter(|leg| room.skills(leg).1 >= low).count();
             assert!(hard(225.0) >= 1 && hard(235.001) <= 1, "{}", room.name);
             let (jumps, longs, ducks, strafes, ladders) = match room.length {
-                Length::Min => (18..=22, 3, 2, 2, 2),
+                Length::Min => (10..=14, 2, 1, 1, 1),
                 Length::Medium => (30..=36, 5, 3, 3, 2),
                 Length::Long => (46..=54, 8, 5, 5, 3),
-                Length::Max => (66..=76, 11, 7, 7, 4),
             };
             assert!(jumps.contains(&room.route.len()), "{} has {} jumps", room.name, room.route.len());
             let half = room.route.len() / 2;
             let halves = [&room.route[..=half], &room.route[half..]];
             for (jump, wanted) in [(Jump::Long, longs), (Jump::Duck, ducks), (Jump::Strafe, strafes), (Jump::FromLadder, ladders)] {
                 assert!(room.legs(jump).count() >= wanted, "{} has only {} of {jump:?}", room.name, room.legs(jump).count());
-                assert!(halves.iter().all(|half| half.iter().any(|leg| leg.jump == jump)), "{}: {jump:?} is only in one half", room.name);
+                assert!(room.length == Length::Min || halves.iter().all(|half| half.iter().any(|leg| leg.jump == jump)), "{}: {jump:?} is only in one half", room.name);
             }
             assert!(!room.route.windows(4).any(|legs| legs.iter().all(|leg| leg.jump == legs[0].jump)), "{}: four of the same kind in a row", room.name);
         });
@@ -1962,7 +1964,7 @@ mod tests {
             assert!(pieces.iter().all(|piece| pieces.iter().filter(|other| *other == piece).count() <= 2), "the same piece three times: {pieces:?}");
         }
         let uses: Vec<usize> = (0..PIECES.len()).map(|piece| rooms.iter().flatten().filter(|&&used| used == piece).count()).collect();
-        assert!(uses.iter().all(|&uses| uses >= 8), "{uses:?}");
+        assert!(uses.iter().all(|&uses| uses >= 4), "{uses:?}");
     }
 
     #[test]

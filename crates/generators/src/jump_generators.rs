@@ -12,7 +12,7 @@ pub mod wander_generator;
 pub mod wfc_generator;
 
 use crate::rng::Rng;
-use crate::settings::GameType;
+use crate::settings::{GameType, GeneratorType};
 use chunks_generator::ChunksGenerator;
 use column_generator::ColumnGenerator;
 use evolve_generator::EvolveGenerator;
@@ -24,10 +24,25 @@ use tree_generator::TreeGenerator;
 use wander_generator::WanderGenerator;
 use wfc_generator::WfcGenerator;
 
-pub const ALL: &[&dyn JumpGenerator] = &[
-    &WanderGenerator, &ColumnGenerator, &RhythmGenerator, &TreeGenerator, &EvolveGenerator,
-    &ChunksGenerator, &WfcGenerator, &MissionGenerator, &GhostGenerator,
-];
+impl GeneratorType {
+    pub fn generator(self) -> &'static dyn JumpGenerator {
+        match self {
+            GeneratorType::Wander => &WanderGenerator,
+            GeneratorType::Column => &ColumnGenerator,
+            GeneratorType::Rhythm => &RhythmGenerator,
+            GeneratorType::Tree => &TreeGenerator,
+            GeneratorType::Evolve => &EvolveGenerator,
+            GeneratorType::Chunks => &ChunksGenerator,
+            GeneratorType::Wfc => &WfcGenerator,
+            GeneratorType::Mission => &MissionGenerator,
+            GeneratorType::Ghost => &GhostGenerator,
+        }
+    }
+
+    pub fn supports(self, game_type: GameType) -> bool {
+        self.generator().game_types().contains(&game_type)
+    }
+}
 
 pub fn pick<'a>(generators: &[&'a dyn JumpGenerator], game_type: GameType, rng: &mut dyn Rng) -> Result<&'a dyn JumpGenerator, String> {
     let allowed: Vec<&dyn JumpGenerator> = generators.iter().copied().filter(|g| g.game_types().contains(&game_type)).collect();
@@ -86,16 +101,16 @@ mod tests {
     #[test]
     fn every_game_has_a_generator() {
         for game_type in GameType::ALL {
-            assert!(pick(ALL, game_type, &mut SplitMix64::new(1)).is_ok(), "{game_type:?}");
+            assert!(GeneratorType::ALL.into_iter().any(|generator| generator.supports(game_type)), "{game_type:?}");
         }
     }
 
     #[test]
     fn every_generator_has_its_own_name() {
-        let mut names: Vec<&str> = ALL.iter().map(|generator| generator.name()).collect();
+        let mut names = GeneratorType::ALL.map(|generator| generator.generator().name()).to_vec();
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), ALL.len());
+        assert_eq!(names.len(), GeneratorType::ALL.len());
     }
 
     #[test]
@@ -130,10 +145,10 @@ mod tests {
         std::thread::scope(|scope| {
             for thread in 0..THREADS {
                 scope.spawn(move || {
-                    for generator in ALL {
+                    for generator in GeneratorType::ALL.map(GeneratorType::generator) {
                         for game_type in generator.game_types() {
                             for (seed, length) in (thread..50).step_by(THREADS as usize).flat_map(|seed| Length::ALL.map(|length| (seed, length))) {
-                                check_exit(*generator, *game_type, length, seed);
+                                check_exit(generator, *game_type, length, seed);
                             }
                         }
                     }

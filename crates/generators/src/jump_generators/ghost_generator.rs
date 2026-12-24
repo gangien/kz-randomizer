@@ -1,5 +1,6 @@
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType, Direction, Ladder};
+use crate::map_il_generator::WALL_THICKNESS;
 use crate::rng::Rng;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::settings::{GameType, Length};
@@ -159,10 +160,9 @@ impl JumpGenerator for GhostGenerator {
 
     fn room(&self, _game_type: GameType, length: Length) -> SegmentDimension {
         let (w, h, d) = match length {
-            Length::Min => (2, 2, 2),
+            Length::Min => (2, 2, 1),
             Length::Medium => (2, 3, 2),
             Length::Long => (3, 4, 2),
-            Length::Max => (4, 5, 2),
         };
         SegmentDimension { w, h, d }
     }
@@ -297,10 +297,9 @@ struct Mix {
 impl Mix {
     fn for_room(size: SegmentDimension) -> Mix {
         match size.w * size.h {
-            ..=4 => Mix { jumps: (18, 22), long: (3, 4), duck: (2, 3), strafe: (2, 3), ladder: (1, 2) },
+            ..=4 => Mix { jumps: (10, 14), long: (2, 3), duck: (1, 2), strafe: (1, 2), ladder: (1, 1) },
             5..=9 => Mix { jumps: (31, 36), long: (6, 8), duck: (4, 6), strafe: (3, 5), ladder: (2, 3) },
-            10..=16 => Mix { jumps: (48, 56), long: (9, 12), duck: (6, 9), strafe: (6, 8), ladder: (3, 4) },
-            _ => Mix { jumps: (70, 80), long: (13, 17), duck: (9, 13), strafe: (8, 11), ladder: (4, 6) },
+            _ => Mix { jumps: (48, 56), long: (9, 12), duck: (6, 9), strafe: (6, 8), ladder: (3, 4) },
         }
     }
 }
@@ -1380,10 +1379,9 @@ mod tests {
     fn every_room_has_every_kind_of_jump() {
         for room in ROOMS_TO_TEST.iter() {
             let (jumps, long, duck, strafe, ladder) = match room.length {
-                Length::Min => (18..=22, 3, 2, 2, 1),
+                Length::Min => (10..=14, 2, 1, 1, 1),
                 Length::Medium => (31..=36, 6, 4, 3, 2),
                 Length::Long => (48..=56, 9, 6, 6, 3),
-                Length::Max => (70..=80, 13, 9, 8, 4),
             };
             assert!(jumps.contains(&room.jumps.len()), "{}: {} jumps", room.name, room.jumps.len());
             for (what, least) in [(What::Long, long), (What::Duck, duck), (What::Strafe, strafe), (What::ToLadder, ladder), (What::FromLadder, ladder)] {

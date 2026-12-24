@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::sync::OnceLock;
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType, Direction, Ladder};
-use crate::map_il_generator::ZONE_SIDE;
+use crate::map_il_generator::{WALL_THICKNESS, ZONE_SIDE};
 use crate::rng::Rng;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::settings::{GameType, Length};
@@ -87,8 +87,10 @@ const MOST_IN_A_ROW: usize = 3;
 // Every stretch but the last is solved this many jumps further, so there's a way on from where it ends
 const LOOK_AHEAD: u32 = 2;
 
-// The layer that the route ends at, and how much more a stretch with a ladder climbs than one without
+// The layer that the route ends at, or this many for each stretch if that's less, because short rooms are lower.
+// And how much more a stretch with a ladder climbs than one without.
 const CLIMB: i32 = 16;
+const STRETCH_CLIMB: i32 = 8;
 const LADDER_CLIMB: i32 = 4;
 // How far each stretch can be above or below an even climb to where it ends
 const PACE_SLACK: i32 = 3;
@@ -127,10 +129,9 @@ impl JumpGenerator for WfcGenerator {
 
     fn room(&self, _game_type: GameType, length: Length) -> SegmentDimension {
         let (w, h, d) = match length {
-            Length::Min => (2, 3, 2),
+            Length::Min => (2, 2, 1),
             Length::Medium => (3, 3, 2),
             Length::Long => (3, 4, 2),
-            Length::Max => (4, 4, 2),
         };
         SegmentDimension { w, h, d }
     }
@@ -154,10 +155,9 @@ static BOARDS: [OnceLock<Board>; Length::ALL.len()] = [const { OnceLock::new() }
 
 fn stretches(length: Length) -> usize {
     match length {
-        Length::Min => 2,
+        Length::Min => 1,
         Length::Medium => 3,
         Length::Long => 4,
-        Length::Max => 5,
     }
 }
 
@@ -185,7 +185,7 @@ struct Leg<'a> {
 impl<'a> Course<'a> {
     fn new(rng: &mut dyn Rng, site: &'a Site<'a>, board: &'a Board, stretches: usize) -> Course<'a> {
         let ladders = |stretches: usize| stretches.div_ceil(2) as i32;
-        let climb = CLIMB - LADDER_CLIMB * ladders(stretches);
+        let climb = CLIMB.min(STRETCH_CLIMB * stretches as i32) - LADDER_CLIMB * ladders(stretches);
         let heights = (1..=stretches).map(|i| climb * i as i32 / stretches as i32 + LADDER_CLIMB * ladders(i) + rng.range(-1, 1)).collect();
         let hardest = if rng.chance(HARDEST_CHANCE) { Some(rng.range(0, stretches as i32 - 1) as usize) } else { None };
         Course { site, board, heights, hardest }
@@ -2385,10 +2385,9 @@ mod tests {
         for room in ROOMS.iter() {
             let jumps = room.route.len() - 1;
             let (expected, [long, duck, strafe, ladder]) = match room.length {
-                Length::Min => (20..=24, [4, 2, 2, 1]),
+                Length::Min => (10..=12, [2, 1, 1, 1]),
                 Length::Medium => (30..=36, [5, 3, 3, 2]),
                 Length::Long => (40..=48, [7, 4, 4, 2]),
-                Length::Max => (50..=60, [9, 5, 5, 3]),
             };
             assert!(expected.contains(&jumps), "{}: {jumps} jumps", room.name);
             for (kind, at_least) in [(Kind::Long, long), (Kind::Duck, duck), (Kind::Strafe, strafe), (Kind::ToLadder, ladder), (Kind::FromLadder, ladder)] {
@@ -2784,7 +2783,7 @@ mod tests {
         Site::new(&segment(length), &RULES)
     }
 
-    // The first two stretches of a few rooms. The second one has to work around the first.
+    // The first two stretches of a few rooms. The second one has to work around the first. The shortest rooms only have one.
     fn with_legs(count: u64, check: impl Fn(&str, &Course, &Leg, &mut dyn Rng) + Sync) {
         std::thread::scope(|scope| {
             for (length, seed) in Length::ALL.into_iter().flat_map(|length| (0..count).map(move |seed| (length, seed))) {
@@ -2795,6 +2794,9 @@ mod tests {
                     let course = Course::new(&mut rng, &site, &board, stretches(length));
                     let first = (0..50).find_map(|_| course.leg(&mut rng, 0, None, vec![], Taken::new(&board), vec![])).unwrap();
                     check(&format!("{length:?}, seed {seed}, first stretch"), &course, &first, &mut rng);
+                    if stretches(length) == 1 {
+                        return;
+                    }
                     let second = (0..50).find_map(|_| {
                         let (route, path) = course.solve(&mut rng, &first)?;
                         course.next(&mut rng, &first, &route, path)

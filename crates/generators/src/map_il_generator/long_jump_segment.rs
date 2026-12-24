@@ -1,10 +1,10 @@
 use std::collections::HashSet;
-use kz_map_il::geometry::{Dimension, TEXT_BLOCK_SIDE, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, TEXT_BLOCK_SIDE};
 use kz_map_il::map_il::{Block, BlockType, Direction, TeleportDestination};
 use crate::jump_generators::jump_generator::JumpContext;
 use crate::segment::{start_name, IntraSegmentPoint, Segment, SegmentDimension, SegmentIndex};
 use crate::settings::GameType;
-use super::MapGenerator;
+use super::{MapGenerator, WALL_THICKNESS};
 
 pub const LJ_START: &str = "lj_start";
 const KZ_JUMPSTAT_AREA: &str = "timer_jumpstat_area";

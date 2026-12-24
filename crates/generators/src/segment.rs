@@ -1,6 +1,7 @@
 use std::ops::{Add, Mul};
 use std::ops::Sub;
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
+use crate::map_il_generator::WALL_THICKNESS;
 
 pub const SEGMENT_UNIT: i32 = 512;
 

@@ -1,6 +1,6 @@
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType, Direction, Ladder};
-use crate::map_il_generator::ZONE_SIDE;
+use crate::map_il_generator::{WALL_THICKNESS, ZONE_SIDE};
 use crate::rng::Rng;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::settings::{GameType, Length};
@@ -88,10 +88,9 @@ impl JumpGenerator for RhythmGenerator {
 
     fn room(&self, _game_type: GameType, length: Length) -> SegmentDimension {
         match length {
-            Length::Min => SegmentDimension { w: 2, h: 3, d: 1 },
+            Length::Min => SegmentDimension { w: 2, h: 2, d: 1 },
             Length::Medium => SegmentDimension { w: 3, h: 3, d: 2 },
             Length::Long => SegmentDimension { w: 4, h: 4, d: 2 },
-            Length::Max => SegmentDimension { w: 5, h: 5, d: 2 },
         }
     }
 
@@ -173,17 +172,16 @@ struct Slot {
 //   Hard     -> Plain | Duck | Strafe
 //   Easy     -> Plain | Duck | Ladder
 // Every wave, together with its breather, has a duck and a strafe jump, and at least every other wave has a ladder.
-// The last peak always has two long jumps. There's never the same kind of jump twice in a row.
+// The last peak always has two long jumps, except in the shortest rooms, where every peak has one. There's never the same kind of jump twice in a row.
 fn write_rhythm(rng: &mut dyn Rng, length: Length) -> Vec<Beat> {
     let (waves, jumps) = match length {
-        Length::Min => (2, rng.range(18, 22)),
+        Length::Min => (2, rng.range(12, 14)),
         Length::Medium => (rng.range(3, 4) as usize, rng.range(30, 36)),
         Length::Long => (rng.range(5, 6) as usize, rng.range(46, 54)),
-        Length::Max => (rng.range(7, 8) as usize, rng.range(62, 72)),
     };
     let last = waves - 1;
     let ladders = ladder_waves(rng, waves);
-    let long_peaks: Vec<bool> = (0..waves).map(|wave| wave == last || waves == 3 || rng.chance(0.3)).collect();
+    let long_peaks: Vec<bool> = (0..waves).map(|wave| length != Length::Min && (wave == last || waves == 3 || rng.chance(0.3))).collect();
 
     // The shortest version of every phrase, and then more beats until there are enough jumps
     let mut build_ups = vec![SHORTEST_BUILD_UP; waves];
@@ -1064,10 +1062,9 @@ mod tests {
             }
 
             let fewest = match room.length {
-                Length::Min => [3, 2, 2, 1],
+                Length::Min => [2, 2, 2, 1],
                 Length::Medium => [5, 3, 3, 2],
                 Length::Long => [6, 5, 5, 3],
-                Length::Max => [8, 7, 7, 4],
             };
             for (kind, fewest) in [Kind::Long, Kind::Duck, Kind::Strafe, Kind::Ladder].into_iter().zip(fewest) {
                 assert!(of(kind).count() >= fewest, "{}: only {} {kind:?} jumps", room.name, of(kind).count());
@@ -1418,7 +1415,7 @@ mod tests {
         // Getting on a ladder and off it are two jumps
         let jumps = |length: Length| ROOMS.iter().filter(move |room| room.length == length).map(|room| room.legs.len() + room.map_il.ladders.len());
         let range = |length: Length| (jumps(length).min().unwrap(), jumps(length).max().unwrap());
-        assert_eq!(Length::ALL.map(range), [(18, 22), (30, 36), (46, 54), (62, 72)]);
+        assert_eq!(Length::ALL.map(range), [(12, 14), (30, 36), (46, 54)]);
         let space = Length::ALL.map(|length| RhythmGenerator.room(GameType::CS16, length)).map(|room| room.w * room.h * room.d);
         assert!(space.is_sorted_by(|a, b| a < b));
     }
@@ -1458,7 +1455,7 @@ mod tests {
             let beats = write_rhythm(&mut SplitMix64::new(seed), length);
             let count = |kind: Kind| beats.iter().filter(|beat| beat.kind == kind).count();
             let waves = beats.chunk_by(|a, b| a.phrase == b.phrase).filter(|beats| beats[0].phrase == Phrase::Peak).count();
-            assert!(count(Kind::First) == 1 && count(Kind::Long) > waves);
+            assert!(count(Kind::First) == 1 && if length == Length::Min { count(Kind::Long) == waves } else { count(Kind::Long) > waves });
             assert!(count(Kind::Duck) >= waves && count(Kind::Strafe) >= waves && count(Kind::Ladder) >= waves / 2);
             let same = |a: usize, b: usize| beats[a].kind == beats[b].kind;
             assert!((1..beats.len()).all(|i| !same(i, i - 1)), "{beats:?}");

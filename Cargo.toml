@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/map_il", "crates/generators", "crates/targets", "crates/core", "crates/cli", "crates/ui"]
 
 [workspace.package]
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 
 # The generators' tests make thousands of rooms, which takes minutes without this

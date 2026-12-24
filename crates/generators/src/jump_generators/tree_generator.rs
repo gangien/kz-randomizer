@@ -1,6 +1,6 @@
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType, Direction, Ladder};
-use crate::map_il_generator::ZONE_SIDE;
+use crate::map_il_generator::{WALL_THICKNESS, ZONE_SIDE};
 use crate::rng::Rng;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
 use crate::settings::{GameType, Length};
@@ -123,13 +123,12 @@ impl JumpGenerator for TreeGenerator {
     }
 
     fn room(&self, _game_type: GameType, length: Length) -> SegmentDimension {
-        let (w, h) = match length {
-            Length::Min => (2, 3),
-            Length::Medium => (3, 3),
-            Length::Long => (4, 4),
-            Length::Max => (5, 5),
+        let (w, h, d) = match length {
+            Length::Min => (2, 2, 1),
+            Length::Medium => (3, 3, 2),
+            Length::Long => (4, 4, 2),
         };
-        SegmentDimension { w, h, d: 2 }
+        SegmentDimension { w, h, d }
     }
 
     fn generate_jumps(&self, ctx: &mut JumpContext, segment: Segment) -> Result<IntraSegmentPoint, String> {
@@ -379,10 +378,9 @@ impl<'a> Space<'a> {
             max_top: (floor_top + MAX_FALL).min(sky_bottom - rules.jump_clearance()),
             start: Rect::centred(seg.player_start.x as f64, seg.player_start.y as f64, ZONE_SIDE, ZONE_SIDE),
             stage_pairs: match seg.segment_dimension.w * seg.segment_dimension.h {
-                ..=6 => 2,
-                7..=9 => 3,
-                10..=16 => 4,
-                _ => 6,
+                ..=4 => 1,
+                5..=9 => 3,
+                _ => 4,
             },
             reach: [vec![], vec![]],
         };
@@ -407,8 +405,8 @@ impl<'a> Space<'a> {
         let lowest = self.floor_top + ABOVE_FLOOR;
         let highest = self.max_top - self.rules.jump_height() as i32;
         let level = |i: usize| lowest + (highest - TOP_SPACE - lowest) * (i * i.saturating_sub(1)) as i32 / (count * (count - 1)) as i32;
-        // The first stage is too low for a ladder, and the last one is too high
-        let ladders: Vec<usize> = (1..pairs).map(|pair| 2 * pair - rng.chance(EARLY_LADDER_CHANCE) as usize).collect();
+        // The first stage is too low for a ladder, and the last one is too high, unless there's no other
+        let ladders: Vec<usize> = if pairs == 1 { vec![1] } else { (1..pairs).map(|pair| 2 * pair - rng.chance(EARLY_LADDER_CHANCE) as usize).collect() };
         let ducks: Vec<usize> = (0..pairs).map(|pair| 2 * pair + rng.chance(0.5) as usize).collect();
         (0..count).map(|i| {
             let mut needs = [0; KINDS.len()];
@@ -1325,10 +1323,9 @@ mod tests {
             assert!(plain.iter().all(|skill| (160.0..=215.0).contains(skill)), "{plain:?}");
 
             let at_least = match room.length {
-                Length::Min => [4, 2, 3, 1],
+                Length::Min => [2, 1, 1, 1],
                 Length::Medium => [6, 3, 4, 2],
                 Length::Long => [8, 4, 5, 3],
-                Length::Max => [12, 6, 7, 5],
             };
             let found = [long.len(), duck.len(), strafe.len(), ladder.len()];
             assert!(found.iter().zip(at_least).all(|(&found, least)| found >= least), "{found:?}");
@@ -1353,7 +1350,8 @@ mod tests {
         check_rooms(|room| {
             let kinds: Vec<&str> = room.jumps.iter().map(|jump| jump.kind).filter(|&kind| kind != "to_ladder").collect();
             assert!(kinds.windows(4).all(|four| four.iter().any(|&kind| kind != four[0])), "{kinds:?}");
-            for half in kinds.chunks(kinds.len().div_ceil(2)) {
+            // The shortest rooms only have enough jumps for all of them once
+            for half in kinds.chunks(kinds.len().div_ceil(2)).filter(|_| room.length != Length::Min) {
                 assert!(["long", "duck", "strafe"].iter().all(|kind| half.contains(kind)), "{half:?}");
             }
             assert!(kinds.windows(12).all(|part| part.contains(&"long") && part.iter().collect::<BTreeSet<_>>().len() >= 3), "{kinds:?}");
@@ -1367,7 +1365,7 @@ mod tests {
     #[test]
     fn rooms_have_more_jumps_when_they_are_longer() {
         let counts = |length: Length| -> BTreeSet<usize> { ROOMS.iter().filter(|room| room.length == length).map(|room| room.jumps.len()).collect() };
-        for (length, expected) in Length::ALL.into_iter().zip([20..=24, 30..=36, 40..=48, 60..=72]) {
+        for (length, expected) in Length::ALL.into_iter().zip([10..=12, 30..=36, 40..=48]) {
             assert!(counts(length).len() > 1 && counts(length).is_subset(&expected.collect()), "{length:?}: {:?}", counts(length));
         }
         let averages = Length::ALL.map(|length| {
@@ -1643,7 +1641,7 @@ mod tests {
                 };
                 let whole = (middles[middles.len() - 1].0 - middles[0].0, middles[middles.len() - 1].1 - middles[0].1);
                 let straight = length_of(whole) / steps.iter().copied().map(length_of).sum::<f64>();
-                let found = [span(&|jump| jump.to.area.x0, room.segment.size.w), span(&|jump| jump.to.area.y0, room.segment.size.h), span(&|jump| jump.to.top, MAX_FALL), straight];
+                let found = [span(&|jump| jump.to.area.x0, room.segment.size.w), span(&|jump| jump.to.area.y0, room.segment.size.h), span(&|jump| jump.to.top, MAX_FALL.min(room.segment.size.d)), straight];
                 for (average, found) in averages.iter_mut().zip(found) {
                     *average += found / rooms.len() as f64;
                 }

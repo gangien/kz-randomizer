@@ -1,10 +1,10 @@
 use std::collections::HashSet;
-use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point, TEXT_BLOCK_SIDE};
 use kz_map_il::map_il::{Block, BlockType, Direction, TeleportDestination};
 use crate::jump_generators::jump_generator::JumpContext;
 use crate::segment::{start_name, IntraSegmentPoint, Segment, SegmentDimension, SegmentIndex};
 use crate::settings::GameType;
-use super::MapGenerator;
+use super::{MapGenerator, WALL_THICKNESS};
 
 pub const STRAFE_START: &str = "strafe_start";
 
@@ -18,9 +18,9 @@ impl MapGenerator {
         let level_height = 224;
         let first_y = 320;
         let (min_strafe, strafe_step) = match self.settings.game_type {
-            GameType::CS16 => (0, 2),
-            GameType::CS2KZ => (4, 2),
-            GameType::CS2Vanilla => (0, 2),
+            GameType::CS16 => (20, 2),
+            GameType::CS2KZ => (20, 2),
+            GameType::CS2Vanilla => (20, 2),
         };
 
         let dim = SegmentDimension{w: 1, h: 5, d: 1 };
@@ -53,19 +53,23 @@ impl MapGenerator {
             for i in 0..=last {
                 let row = if i <= turn { i } else { last - i };
                 let y = first_y + row * (block_length + gap);
-                let (x, width, length) = if i < turn {
-                    (0, block_width, block_length)
+                let (left, right) = (0, end.x - block_width);
+                // The turnaround has a block on both sides, which go on to the wall
+                let (sides, length) = if i < turn {
+                    (vec![left], block_length)
                 } else if i == turn {
-                    (0, end.x, end.y - y)
+                    (vec![left, right], end.y - y)
                 } else {
-                    (end.x - block_width, block_width, block_length)
+                    (vec![right], block_length)
                 };
-                ctx.map_il.jump_blocks.push(Block {
-                    block_type: BlockType::Jump,
-                    origin: IntraSegmentPoint{x, y, z}.convert(segment),
-                    size: Dimension{w: width, h: length, d: block_height},
-                    group_id: ctx.segment_index.to_string(),
-                });
+                for x in sides {
+                    ctx.map_il.jump_blocks.push(Block {
+                        block_type: BlockType::Jump,
+                        origin: IntraSegmentPoint{x, y, z}.convert(segment),
+                        size: Dimension{w: block_width, h: length, d: block_height},
+                        group_id: ctx.segment_index.to_string(),
+                    });
+                }
 
                 if i == last {
                     break;
@@ -111,8 +115,22 @@ mod tests {
     use crate::map_il_generator::tests::with_game;
 
     #[test]
+    fn every_row_has_a_block_on_each_side() {
+        let map_il = with_game(GameType::CS16, |generator, ctx| {
+            generator.generate_strafe_segment(ctx).unwrap();
+            ctx.map_il.clone()
+        });
+        let blocks: Vec<&Block> = map_il.jump_blocks.iter().filter(|block| block.block_type == BlockType::Jump).collect();
+        assert!(blocks.iter().all(|block| block.size.w == 128));
+        for block in &blocks {
+            let in_row = blocks.iter().filter(|other| (other.origin.y, other.origin.z) == (block.origin.y, block.origin.z)).count();
+            assert_eq!(in_row, 2, "{block:?}");
+        }
+    }
+
+    #[test]
     fn strafes_fit_the_game() {
-        for (game_type, first, last) in [(GameType::CS16, 0, 54), (GameType::CS2KZ, 4, 58), (GameType::CS2Vanilla, 0, 54)] {
+        for (game_type, first, last) in [(GameType::CS16, 20, 74), (GameType::CS2KZ, 20, 74), (GameType::CS2Vanilla, 20, 74)] {
             let map_il = with_game(game_type, |generator, ctx| {
                 generator.generate_strafe_segment(ctx).unwrap();
                 ctx.map_il.clone()

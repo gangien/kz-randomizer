@@ -1,7 +1,6 @@
 use std::ops::Add;
 use std::ops::Sub;
 
-pub const WALL_THICKNESS: i32 = 32;
 pub const TEXT_BLOCK_SIDE: i32 = 16;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

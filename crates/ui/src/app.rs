@@ -3,9 +3,9 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
-use kz_randomizer_core::pipeline::{build_map, is_valid_map_name, launch_cs2, load_command, BuildError, BuildRequest, Built};
+use kz_randomizer_core::pipeline::{build_map, launch_cs2, load_command, BuildError, BuildRequest, Built, SEED_TEMPLATE};
 use kz_randomizer_core::progress::Progress;
-use kz_randomizer_core::settings::{GameType, InputFlags, InputSettings, Length, MapType, MIN_JUMP_SEGMENTS, VERSION};
+use kz_randomizer_core::settings::{GameType, GeneratorType, InputFlags, InputSettings, Length, MapType, MIN_JUMP_SEGMENTS, VERSION};
 
 use crate::{hammer, steam};
 
@@ -36,7 +36,8 @@ impl LauncherApp {
     pub fn new(ctx: &egui::Context, icon: &egui::IconData) -> Self {
         steam::apply_style(ctx);
         let logo = egui::ColorImage::from_rgba_unmultiplied([icon.width as usize, icon.height as usize], &icon.rgba);
-        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 2, 1 << InputFlags::EmbedTextures as u32).unwrap();
+        let flags = 1 << InputFlags::EmbedTextures as u32 | 1 << InputFlags::Timer as u32;
+        let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 2, flags).unwrap();
         LauncherApp {
             settings,
             settings_text: settings.to_base64(),
@@ -67,10 +68,9 @@ impl LauncherApp {
         let seed = self.seed.trim().parse()
             .map_err(|_| format!("seed must be a whole number, got {:?}", self.seed))?;
         let map_name = self.map_name.trim().to_string();
-        if !is_valid_map_name(&map_name) {
-            return Err(BuildError::MapName(map_name).to_string());
-        }
-        Ok(BuildRequest { settings, seed, map_name, settings_b64, debug: self.debug })
+        let request = BuildRequest { settings, seed, map_name, settings_b64, debug: self.debug };
+        request.file_name().map_err(|e| e.to_string())?;
+        Ok(request)
     }
 
     fn settings_controls(&mut self, ui: &mut egui::Ui) {
@@ -117,6 +117,23 @@ impl LauncherApp {
         });
         ui.end_row();
 
+        ui.label("Generators");
+        egui::Grid::new("generators").num_columns(3).spacing([16.0, 4.0]).show(ui, |ui| {
+            for row in GeneratorType::ALL.chunks(3) {
+                for &generator in row {
+                    let mut on = self.settings.has_generator(generator);
+                    let checkbox = egui::Checkbox::new(&mut on, generator.generator().name());
+                    let checkbox = ui.add_enabled(generator.supports(self.settings.game_type), checkbox)
+                        .on_disabled_hover_text(format!("It can't make {} maps", game_name(self.settings.game_type)));
+                    if checkbox.changed() {
+                        self.settings.set_generator(generator, on);
+                    }
+                }
+                ui.end_row();
+            }
+        });
+        ui.end_row();
+
         if self.settings != before {
             self.settings.set_current_version();
             self.settings_text = self.settings.to_base64();
@@ -144,7 +161,14 @@ impl LauncherApp {
         ui.end_row();
 
         ui.label("Map name");
-        ui.text_edit_singleline(&mut self.map_name);
+        ui.horizontal(|ui| {
+            ui.text_edit_singleline(&mut self.map_name)
+                .on_hover_text(format!("{SEED_TEMPLATE} becomes the seed in base64. The names of CS2 maps are always lowercase, so there it can't be turned back into the seed."));
+            let has_seed = self.map_name.contains(SEED_TEMPLATE);
+            if !has_seed && ui.button("Add seed").clicked() {
+                self.map_name = format!("{}_{SEED_TEMPLATE}", self.map_name.trim());
+            }
+        });
         ui.end_row();
     }
 
@@ -297,8 +321,10 @@ fn flag_name(flag: InputFlags) -> &'static str {
 }
 
 fn command_line(request: &BuildRequest) -> String {
+    // In PowerShell, braces without quotes would be code
+    let quote = if request.map_name.contains(SEED_TEMPLATE) { "\"" } else { "" };
     format!(
-        "cargo run -p kz-randomizer -- --settings {} --seed {}{} --output {}",
+        "cargo run -p kz-randomizer -- --settings {} --seed {}{} --output {quote}{}{quote}",
         request.settings_b64, request.seed, if request.debug { " --debug" } else { "" }, request.map_name,
     )
 }

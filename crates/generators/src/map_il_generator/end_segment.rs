@@ -1,9 +1,8 @@
-use kz_map_il::geometry::WALL_THICKNESS;
 use kz_map_il::map_il::TeleportDestination;
 use crate::jump_generators::jump_generator::JumpContext;
 use crate::segment::{start_name, IntraSegmentPoint, Segment, SegmentDimension, SegmentIndex, SEGMENT_UNIT};
 use crate::settings::{GameType, InputFlags};
-use super::{timer_zone, MapGenerator, ZONE_SIDE};
+use super::{timer_zone, MapGenerator, ZONE_SIDE, WALL_THICKNESS};
 
 pub const END_START: &str = "end_start";
 const END_ZONE_HEIGHT: i32 = 32;

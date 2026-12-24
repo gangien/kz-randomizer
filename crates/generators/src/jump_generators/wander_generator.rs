@@ -1,5 +1,6 @@
+use crate::map_il_generator::WALL_THICKNESS;
 use crate::segment::{IntraSegmentPoint, Segment, SegmentDimension};
-use kz_map_il::geometry::{Dimension, Point, WALL_THICKNESS};
+use kz_map_il::geometry::{Dimension, Point};
 use kz_map_il::map_il::{Block, BlockType};
 use crate::rng::Rng;
 use crate::settings::{GameType, Length};
@@ -60,13 +61,11 @@ impl JumpGenerator for WanderGenerator {
             Length::Min => 2,
             Length::Medium => 4,
             Length::Long => 8,
-            Length::Max => 12,
         };
         let w = match length {
             Length::Min => 1,
             Length::Medium => 1,
             Length::Long => 2,
-            Length::Max => 3,
         };
         SegmentDimension { w: w, h, d: 1 }
     }
@@ -193,8 +192,7 @@ impl<'a> Course<'a> {
         let (min_walls, max_walls) = match seg.segment_dimension.h {
             ..=3 => (1, 2),
             4..=7 => (3, 4),
-            8..=11 => (5, 6),
-            _ => (7, 8),
+            _ => (5, 6),
         };
 
         Course {

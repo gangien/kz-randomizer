@@ -1,8 +1,8 @@
 use kz_map_il::map_il::TeleportDestination;
 use crate::jump_generators;
-use crate::jump_generators::jump_generator::JumpContext;
+use crate::jump_generators::jump_generator::{JumpContext, JumpGenerator};
 use crate::segment::{start_name, Segment, SegmentIndex};
-use crate::settings::GameType;
+use crate::settings::{GameType, GeneratorType};
 use super::end_segment::END_START;
 use super::{timer_zone, MapGenerator};
 
@@ -12,7 +12,9 @@ const START_ZONE_HEIGHT: i32 = 4;
 impl MapGenerator {
     // Also returns the name of the generator that made it
     pub fn generate_jump_segment(&self, ctx: &mut JumpContext) -> Result<(Segment, &'static str), String> {
-        let generator = jump_generators::pick(jump_generators::ALL, self.settings.game_type, ctx.rng)?;
+        let chosen: Vec<&dyn JumpGenerator> = GeneratorType::ALL.into_iter()
+            .filter(|generator| self.settings.has_generator(*generator)).map(GeneratorType::generator).collect();
+        let generator = jump_generators::pick(&chosen, self.settings.game_type, ctx.rng)?;
         let dim = generator.room(self.settings.game_type, self.settings.length);
         let starting_point = self.find_segment_start_point(ctx, dim)?;
         let segment = self.generate_segment(ctx.map_il, starting_point, dim, ctx.segment_index);

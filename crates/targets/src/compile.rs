@@ -104,7 +104,8 @@ impl Target for GoldSrc {
             on_progress(Progress::Compiling(tool));
             let status = Command::new(self.sdhlt_tools_dir.join(exe))
                 .args(extra)
-                .arg(format!("{map_name}.map"))
+                // A name that starts with - would be an option without the folder
+                .arg(format!(".\\{map_name}.map"))
                 .current_dir(dir)
                 .status()
                 .map_err(|e| format!("couldn't start {exe}: {e}"))?;
