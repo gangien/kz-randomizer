@@ -2,11 +2,11 @@ use std::env;
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
-use std::path::{self, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use crate::build_dir::BuildDir;
-use crate::config::path_var;
+use crate::config::{Config, Setting};
 use kz_map_il::map_il::MapIL;
 use crate::output::{goldsrc, source2};
 use crate::progress::Progress;
@@ -35,6 +35,45 @@ const LAUNCH_SETTINGS: &str = "// Made by KZ Randomizer, for its launch button\n
 
 pub type TargetError = Box<dyn Error + Send + Sync>;
 
+impl Setting {
+    // Looks for what a build needs in the folder, without changing any files
+    pub fn check(self, dir: &Path) -> Result<(), String> {
+        match self {
+            // A build makes the folder, so only what's already there can be wrong
+            Setting::DebugDir => match dir.ancestors().find(|dir| dir.exists()) {
+                Some(dir) if dir.is_dir() => Ok(()),
+                Some(file) => Err(format!("{} is not a folder", file.display())),
+                None => Err(format!("{} can't be made", dir.display())),
+            },
+            Setting::SdhltToolsDir => {
+                let missing = SDHLT_STEPS.iter().map(|(_, exe, _)| dir.join(exe)).find(|tool| !tool.is_file());
+                missing.map_or(Ok(()), |tool| Err(format!("{} is missing", tool.display())))
+            }
+            Setting::CstrikeDir => {
+                let maps = dir.join("maps");
+                if maps.is_dir() { Ok(()) } else { Err(format!("there is no folder {}", maps.display())) }
+            }
+            Setting::Cs2Dir => {
+                let compiler = cs2_program(dir, "resourcecompiler.exe");
+                if compiler.is_file() { Ok(()) } else { Err(format!("{} is missing; it comes with the CS2 Workshop Tools", compiler.display())) }
+            }
+        }
+    }
+
+    // The same, with an error that says what to change
+    fn check_for_build(self, dir: &Path) -> Result<(), TargetError> {
+        self.check(dir).map_err(|e| self.wrong(&e))
+    }
+
+    fn wrong(self, error: &str) -> TargetError {
+        format!("{error}; check {} in the Env Settings tab or .env", self.name()).into()
+    }
+}
+
+fn cs2_program(cs2_dir: &Path, exe: &str) -> PathBuf {
+    cs2_dir.join("game").join("bin").join("win64").join(exe)
+}
+
 // An engine that maps can be built for. A build calls these in this order.
 pub trait Target {
     // Looks for anything that would stop the build, without changing any files
@@ -56,17 +95,11 @@ pub struct GoldSrc {
 }
 
 impl GoldSrc {
-    // A debug build works in tmp, in the folder the program was started from
-    pub fn from_env(debug: bool) -> Result<GoldSrc, String> {
-        let work_dir = if debug {
-            path::absolute("tmp").map_err(|e| format!("couldn't find the folder for debug files: {e}"))?
-        } else {
-            env::temp_dir()
-        };
+    pub fn from_config(config: &Config, debug: bool) -> Result<GoldSrc, String> {
         Ok(GoldSrc {
-            sdhlt_tools_dir: path_var("SDHLT_TOOLS_DIR")?,
-            cstrike_dir: path_var("CSTRIKE_DIR")?,
-            work_dir,
+            sdhlt_tools_dir: config.path(Setting::SdhltToolsDir)?,
+            cstrike_dir: config.path(Setting::CstrikeDir)?,
+            work_dir: if debug { config.debug_dir()? } else { env::temp_dir() },
             debug,
         })
     }
@@ -78,15 +111,10 @@ impl GoldSrc {
 
 impl Target for GoldSrc {
     fn check(&self) -> Result<(), TargetError> {
-        for (_, exe, _) in SDHLT_STEPS {
-            let tool = self.sdhlt_tools_dir.join(exe);
-            if !tool.is_file() {
-                return Err(format!("{} is missing; check SDHLT_TOOLS_DIR", tool.display()).into());
-            }
-        }
-        let maps = self.cstrike_dir.join("maps");
-        if !maps.is_dir() {
-            return Err(format!("there is no folder {}; check CSTRIKE_DIR", maps.display()).into());
+        Setting::SdhltToolsDir.check_for_build(&self.sdhlt_tools_dir)?;
+        Setting::CstrikeDir.check_for_build(&self.cstrike_dir)?;
+        if self.debug {
+            Setting::DebugDir.check_for_build(&self.work_dir)?;
         }
         Ok(())
     }
@@ -127,8 +155,8 @@ pub struct Source2 {
 }
 
 impl Source2 {
-    pub fn from_env() -> Result<Source2, String> {
-        Ok(Source2 { cs2_dir: path_var("CS2_DIR")? })
+    pub fn from_config(config: &Config) -> Result<Source2, String> {
+        Ok(Source2 { cs2_dir: config.path(Setting::Cs2Dir)? })
     }
 
     fn game(&self) -> PathBuf {
@@ -136,18 +164,18 @@ impl Source2 {
     }
 
     fn compiler(&self) -> PathBuf {
-        self.game().join("bin").join("win64").join("resourcecompiler.exe")
+        cs2_program(&self.cs2_dir, "resourcecompiler.exe")
     }
 
     fn cs2(&self) -> PathBuf {
-        self.game().join("bin").join("win64").join("cs2.exe")
+        cs2_program(&self.cs2_dir, "cs2.exe")
     }
 
     // Starts the game on a map, with VAC turned off
     pub fn launch(&self, map_name: &str) -> Result<(), TargetError> {
         let cs2 = self.cs2();
         if !cs2.is_file() {
-            return Err(format!("{} is missing; check CS2_DIR", cs2.display()).into());
+            return Err(Setting::Cs2Dir.wrong(&format!("{} is missing", cs2.display())));
         }
         // Someone's own settings for this game mode stay as they are
         let config = self.game().join("csgo").join("cfg").join(LAUNCH_CONFIG);
@@ -174,11 +202,7 @@ impl Source2 {
 
 impl Target for Source2 {
     fn check(&self) -> Result<(), TargetError> {
-        let compiler = self.compiler();
-        if !compiler.is_file() {
-            return Err(format!("{} is missing; install the CS2 Workshop Tools and check CS2_DIR", compiler.display()).into());
-        }
-        Ok(())
+        Setting::Cs2Dir.check_for_build(&self.cs2_dir)
     }
 
     fn write(&self, map_il: &MapIL, map_name: &str) -> Result<BuildDir, TargetError> {
@@ -285,13 +309,14 @@ fn last_lines(log: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     use kz_map_il::geometry::{Dimension, Point};
     use kz_map_il::map_il::{Block, BlockType, Direction, Ladder};
     use tempfile::{tempdir, TempDir};
 
     use super::*;
+    use crate::config::SavedSettings;
 
     fn goldsrc_in(dir: &TempDir) -> GoldSrc {
         GoldSrc {
@@ -450,5 +475,52 @@ mod tests {
             let name = [texture.as_bytes(), &[0]].concat();
             assert!(WAD.windows(name.len()).any(|bytes| bytes == name), "{texture}");
         }
+    }
+
+    #[test]
+    fn a_setting_is_checked_like_a_build_does() {
+        let dir = tempdir().unwrap();
+        let (goldsrc, source2) = (goldsrc_in(&dir), source2_in(&dir));
+        let same = |setting: Setting, dir: &Path, target: &dyn Target| {
+            let (check, build) = (setting.check(dir).unwrap_err(), error(target.check()));
+            assert_eq!(build, format!("{check}; check {} in the Env Settings tab or .env", setting.name()));
+        };
+        same(Setting::SdhltToolsDir, &goldsrc.sdhlt_tools_dir, &goldsrc);
+        SDHLT_STEPS.iter().for_each(|(_, exe, _)| add_file(&goldsrc.sdhlt_tools_dir.join(exe)));
+        assert_eq!(Setting::SdhltToolsDir.check(&goldsrc.sdhlt_tools_dir), Ok(()));
+        same(Setting::CstrikeDir, &goldsrc.cstrike_dir, &goldsrc);
+        fs::create_dir_all(goldsrc.cstrike_dir.join("maps")).unwrap();
+        assert_eq!(Setting::CstrikeDir.check(&goldsrc.cstrike_dir), Ok(()));
+        same(Setting::Cs2Dir, &source2.cs2_dir, &source2);
+        add_file(&source2.compiler());
+        assert_eq!(Setting::Cs2Dir.check(&source2.cs2_dir), Ok(()));
+    }
+
+    #[test]
+    fn the_debug_folder_does_not_have_to_exist_yet() {
+        let dir = tempdir().unwrap();
+        assert_eq!(Setting::DebugDir.check(&dir.path().join("a").join("b")), Ok(()));
+        assert!(!dir.path().join("a").exists());
+        let file = dir.path().join("file");
+        fs::write(&file, "").unwrap();
+        for wrong in [file.clone(), file.join("below")] {
+            assert!(Setting::DebugDir.check(&wrong).unwrap_err().contains("is not a folder"));
+        }
+    }
+
+    #[test]
+    fn a_debug_build_uses_the_debug_folder_of_the_settings() {
+        let dir = tempdir().unwrap();
+        let mut saved = SavedSettings::default();
+        for setting in Setting::ALL {
+            saved.set(setting, &dir.path().join(setting.name()).display().to_string()).unwrap();
+        }
+        let config = Config::new(saved, |_| None, Ok(HashMap::new()));
+        let target = GoldSrc::from_config(&config, true).unwrap();
+        assert_eq!(target.work_dir, dir.path().join("KZ_DEBUG_DIR"));
+        assert_eq!(target.sdhlt_tools_dir, dir.path().join("SDHLT_TOOLS_DIR"));
+        assert_eq!(target.cstrike_dir, dir.path().join("CSTRIKE_DIR"));
+        assert_eq!(GoldSrc::from_config(&config, false).unwrap().work_dir, env::temp_dir());
+        assert_eq!(Source2::from_config(&config).unwrap().cs2_dir, dir.path().join("CS2_DIR"));
     }
 }

@@ -7,7 +7,7 @@ use kz_generators::settings::{seed_to_base64, GameType, InputSettings};
 use kz_map_il::map_il::MapIL;
 use kz_targets::build_dir::BuildDir;
 use kz_targets::compile::{GoldSrc, Source2, Target, TargetError};
-use kz_targets::config::load_env;
+use kz_targets::config::Config;
 use kz_targets::progress::Progress;
 
 // In a map name, this stands for the seed in base64
@@ -20,7 +20,7 @@ pub struct BuildRequest {
     // Can have SEED_TEMPLATE in it
     pub map_name: String,
     pub settings_b64: String,
-    // Keeps the files of the build. CS 1.6 maps are also built right in tmp instead of a temporary folder.
+    // Keeps the files of the build. CS 1.6 maps are also built right in the folder for debug files.
     pub debug: bool,
 }
 
@@ -75,15 +75,14 @@ pub fn generate(request: &BuildRequest) -> Result<MapIL, BuildError> {
 
 pub fn build_map(request: &BuildRequest, on_progress: impl FnMut(Progress)) -> Result<Built, BuildError> {
     request.file_name()?;
-    let target = target_for(request).map_err(BuildError::Config)?;
+    let target = Config::load().and_then(|config| target_for(request, &config)).map_err(BuildError::Config)?;
     build_for(target.as_ref(), request, on_progress)
 }
 
-fn target_for(request: &BuildRequest) -> Result<Box<dyn Target>, String> {
-    load_env()?;
+fn target_for(request: &BuildRequest, config: &Config) -> Result<Box<dyn Target>, String> {
     Ok(match request.settings.game_type {
-        GameType::CS16 => Box::new(GoldSrc::from_env(request.debug)?),
-        GameType::CS2KZ | GameType::CS2Vanilla => Box::new(Source2::from_env()?),
+        GameType::CS16 => Box::new(GoldSrc::from_config(config, request.debug)?),
+        GameType::CS2KZ | GameType::CS2Vanilla => Box::new(Source2::from_config(config)?),
     })
 }
 
@@ -119,8 +118,7 @@ fn loaded_name(installed: &Path) -> String {
 }
 
 pub fn launch_cs2(installed: &Path) -> Result<(), String> {
-    load_env()?;
-    Source2::from_env()?.launch(&loaded_name(installed)).map_err(|e| e.to_string())
+    Source2::from_config(&Config::load()?)?.launch(&loaded_name(installed)).map_err(|e| e.to_string())
 }
 
 fn is_valid_map_name(name: &str) -> bool {
@@ -130,17 +128,19 @@ fn is_valid_map_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::collections::HashMap;
     use std::fs;
     use std::io::{self, Write};
     use std::path::{Path, PathBuf};
 
-    use super::{build_for, generate, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
+    use super::{build_for, generate, is_valid_map_name, load_command, target_for, BuildError, BuildRequest, Built};
     use kz_generators::map_il_generator::MapGenerator;
     use kz_generators::segment::SegmentIndex;
     use kz_generators::settings::{GameType, InputFlags, InputSettings, Length, MapType, MAX_JUMP_SEGMENTS, MIN_JUMP_SEGMENTS, VERSION};
     use kz_map_il::map_il::MapIL;
     use kz_targets::build_dir::BuildDir;
     use kz_targets::compile::{Target, TargetError};
+    use kz_targets::config::{Config, SavedSettings, Setting};
     use kz_targets::output::{goldsrc, source2};
     use kz_targets::progress::Progress;
 
@@ -434,6 +434,24 @@ mod tests {
         }
         for name in ["", "out.map", "../out", "maps\\out", "C:out", "my map"] {
             assert!(!is_valid_map_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn every_game_is_built_with_the_folders_of_the_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        for (game_type, needs) in [(GameType::CS16, Setting::SdhltToolsDir), (GameType::CS2KZ, Setting::Cs2Dir), (GameType::CS2Vanilla, Setting::Cs2Dir)] {
+            let mut saved = SavedSettings::default();
+            let config = |saved: &SavedSettings| Config::new(saved.clone(), |_| None, Ok(HashMap::new()));
+            let request = request(game_type, 1, FEWEST_FLAGS, 1);
+            let message = target_for(&request, &config(&saved)).err().unwrap();
+            assert!(message.contains(needs.name()) && message.contains("Env Settings tab"), "{message}");
+
+            for setting in Setting::ALL {
+                saved.set(setting, &dir.path().join(setting.name()).display().to_string()).unwrap();
+            }
+            let message = target_for(&request, &config(&saved)).unwrap().check().unwrap_err().to_string();
+            assert!(message.contains(&dir.path().join(needs.name()).display().to_string()), "{message}");
         }
     }
 }

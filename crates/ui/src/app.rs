@@ -7,6 +7,7 @@ use kz_randomizer_core::pipeline::{build_map, launch_cs2, load_command, BuildErr
 use kz_randomizer_core::progress::Progress;
 use kz_randomizer_core::settings::{GameType, GeneratorType, InputFlags, InputSettings, Length, MapType, MIN_JUMP_SEGMENTS, VERSION};
 
+use crate::env_tab::EnvTab;
 use crate::{hammer, steam};
 
 enum Message {
@@ -21,7 +22,15 @@ enum Status {
     Failed(String),
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Tab {
+    Map,
+    EnvSettings,
+}
+
 pub struct LauncherApp {
+    tab: Tab,
+    env_tab: EnvTab,
     settings: InputSettings,
     settings_text: String,
     seed: String,
@@ -39,6 +48,8 @@ impl LauncherApp {
         let flags = 1 << InputFlags::EmbedTextures as u32 | 1 << InputFlags::Timer as u32;
         let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 2, flags).unwrap();
         LauncherApp {
+            tab: Tab::Map,
+            env_tab: EnvTab::new(),
             settings,
             settings_text: settings.to_base64(),
             seed: time_seed().to_string(),
@@ -156,7 +167,7 @@ impl LauncherApp {
             if ui.button("New").clicked() {
                 self.seed = time_seed().to_string();
             }
-            ui.checkbox(&mut self.debug, "Debug").on_hover_text("Keeps the files of the build. CS 1.6 maps are built right in the tmp folder. The files of CS2 maps are kept for a day.");
+            ui.checkbox(&mut self.debug, "Debug").on_hover_text("Keeps the files of the build. CS 1.6 maps are built right in the folder for debug files, which is in the Env Settings tab. The files of CS2 maps are kept for a day.");
         });
         ui.end_row();
 
@@ -247,6 +258,18 @@ impl LauncherApp {
         }
     }
 
+    fn tabs(&mut self, ui: &mut egui::Ui) {
+        // Builds only use what's saved, so this shows that there's something left to save
+        let env_name = if self.env_tab.has_changes() { "ENV SETTINGS *" } else { "ENV SETTINGS" };
+        for (tab, name) in [(Tab::Map, "MAP"), (Tab::EnvSettings, env_name)] {
+            if steam::tab(ui, name, self.tab == tab).clicked() && self.tab != tab {
+                self.tab = tab;
+                self.env_tab.refresh();
+            }
+            ui.add_space(8.0);
+        }
+    }
+
     fn check_build(&mut self) {
         while let Status::Building { receiver, progress } = &mut self.status {
             self.status = match receiver.try_recv() {
@@ -267,18 +290,27 @@ impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.check_build();
         let building = matches!(self.status, Status::Building { .. });
+        // Someone can come back from changing .env, or from installing the tools
+        if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+            self.env_tab.refresh();
+        }
 
         egui::TopBottomPanel::top("header").frame(steam::header_frame()).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.image((self.logo.id(), egui::vec2(36.0, 36.0)));
                 ui.label(steam::title("KZ RANDOMIZER"));
                 ui.label(steam::version(VERSION));
+                ui.add_space(16.0);
+                self.tabs(ui);
             });
         });
 
         egui::CentralPanel::default().show(ctx, |ui| {
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(4.0);
+                if self.tab == Tab::EnvSettings {
+                    return self.env_tab.show(ui, building);
+                }
                 ui.add_enabled_ui(!building, |ui| {
                     steam::section(ui, "MAP SETTINGS", |ui| {
                         egui::Grid::new("settings").num_columns(2).min_col_width(84.0).spacing([16.0, 8.0]).show(ui, |ui| {

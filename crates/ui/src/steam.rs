@@ -9,6 +9,7 @@ const BUTTON_HOVER: Color32 = Color32::from_rgb(62, 103, 134);
 const ACCENT: Color32 = Color32::from_rgb(102, 192, 244);
 const TEXT: Color32 = Color32::from_rgb(199, 213, 224);
 const ERROR: Color32 = Color32::from_rgb(255, 123, 107);
+const GOOD: Color32 = Color32::from_rgb(164, 208, 7);
 const GREEN: Color32 = Color32::from_rgb(92, 126, 16);
 const GREEN_HOVER: Color32 = Color32::from_rgb(121, 163, 24);
 const GREEN_TEXT: Color32 = Color32::from_rgb(229, 246, 201);
@@ -69,8 +70,40 @@ pub fn section<R>(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egu
     result
 }
 
+// One of the tabs in the header. The open one has a line under it.
+pub fn tab(ui: &mut egui::Ui, text: &str, open: bool) -> egui::Response {
+    ui.scope(|ui| {
+        let widgets = &mut ui.visuals_mut().widgets;
+        for (widget, color) in [(&mut widgets.inactive, TEXT), (&mut widgets.hovered, Color32::WHITE), (&mut widgets.active, Color32::WHITE)] {
+            widget.fg_stroke.color = if open { ACCENT } else { color };
+        }
+        let text = RichText::new(text).size(14.0).strong();
+        let tab = ui.add(egui::Button::new(text).frame(false).min_size(egui::vec2(0.0, 36.0)));
+        if open {
+            ui.painter().hline(tab.rect.x_range(), tab.rect.bottom() - 2.0, Stroke::new(2.0, ACCENT));
+        }
+        tab
+    }).inner
+}
+
+pub fn small(text: &str) -> RichText {
+    RichText::new(text).size(11.0).color(TEXT.gamma_multiply(0.75))
+}
+
+pub fn good(text: &str) -> RichText {
+    RichText::new(text).color(GOOD)
+}
+
+pub fn bad(ui: &egui::Ui, text: &str) -> RichText {
+    RichText::new(text).color(ui.visuals().error_fg_color)
+}
+
 pub fn build_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
     green_button(ui, "▶  BUILD MAP", enabled)
+}
+
+pub fn save_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
+    green_button(ui, "SAVE", enabled)
 }
 
 pub fn launch_button(ui: &mut egui::Ui) -> egui::Response {
