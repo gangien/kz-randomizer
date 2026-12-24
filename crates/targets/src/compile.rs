@@ -12,7 +12,7 @@ use crate::output::{goldsrc, source2};
 use crate::progress::Progress;
 use crate::vpk::{self, NewFile};
 
-const WAD: &[u8] = include_bytes!("../../../kz_randomizer.wad");
+const WAD: &[u8] = include_bytes!("../assets/kz_randomizer.wad");
 
 const SDHLT_STEPS: [(&str, &str, &[&str]); 4] = [
     ("CSG", "sdHLCSG_x64.exe", &["-wadinclude", "kz_randomizer"]),

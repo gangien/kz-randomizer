@@ -202,7 +202,7 @@ fn write_faces(w: &mut impl Write, block: &Block, side_scale: i32, texture: impl
 fn block_texture(block: &Block) -> String {
     match block.block_type {
         BlockType::Jump => {String::from("KZ_BLOCK")}
-        BlockType::Bhop => {String::from("KZ_BLOCK")}
+        BlockType::Bhop => {String::from("KZ_BHOP")}
         BlockType::Structure => {String::from("KZ_FLOOR")}
         BlockType::Sky => {String::from("sky")}
         BlockType::Wall => {String::from("KZ_WALL")}

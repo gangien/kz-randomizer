@@ -64,7 +64,7 @@ impl LauncherApp {
             settings,
             settings_text: settings.to_base64(),
             seed: time_seed().to_string(),
-            debug: false,
+            debug: true,
             map_name: "out".to_string(),
             status: Status::Idle,
             launch_error: None,

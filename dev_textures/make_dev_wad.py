@@ -7,6 +7,7 @@ Textures (WAD3 / miptex, readable by CS 1.6, HLCSG and editors):
   KZ_FLOOR   128x128  grey, grid lines every 16 units, stronger every 64
   KZ_WALL    128x128  blue-grey panels, faint 32-unit grid
   KZ_BLOCK    64x64   orange with dark border and faint 16-unit grid
+  KZ_BHOP     64x64   the same in blue, for the blocks of BHop rooms
   KZ_LADDER   32x32   wooden rails and a rung every 16 units
   KZ_CHR_XX   16x16   one per printable ASCII character, XX = hex code
                       (e.g. KZ_CHR_41 = 'A'); names are case-insensitive in
@@ -28,6 +29,8 @@ Skybox: GoldSrc skies are NOT in the WAD. The engine loads six images,
 gfx/env/<skyname>{up,dn,lf,rt,ft,bk}.tga, named by worldspawn "skyname".
 This script writes a plain gradient sky called "kzdev" to
 dev_textures/gfx/env/; copy that gfx folder into cstrike/.
+
+Other textures that are already in the output file, such as the timer's, stay.
 
 Usage:  python make_dev_wad.py [output.wad]     (needs Pillow)
 Font:   Pillow's built-in default font (Aileron, CC0 / public domain).
@@ -78,13 +81,11 @@ def wall_texture():
     return img
 
 
-def block_texture():
-    img = grid_texture(64, (200, 120, 42), [
-        (16, (212, 134, 58)),
-    ])
+def block_texture(base, grid, edge, inner_edge):
+    img = grid_texture(64, base, [(16, grid)])
     d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, 63, 63], outline=(110, 60, 16))
-    d.rectangle([1, 1, 62, 62], outline=(140, 80, 26))
+    d.rectangle([0, 0, 63, 63], outline=edge)
+    d.rectangle([1, 1, 62, 62], outline=inner_edge)
     return img
 
 
@@ -236,8 +237,23 @@ def miptex(name, img):
     return bytes(out)
 
 
+def read_wad(path):
+    data = Path(path).read_bytes()
+    magic, count, directory = struct.unpack_from("<4sii", data)
+    if magic != b"WAD3":
+        raise ValueError(f"{path} is not a WAD3 file")
+    lumps = []
+    for i in range(count):
+        pos, size, _, _, _, _, name = struct.unpack_from("<iiiBBh16s", data, directory + i * 32)
+        lumps.append((name.split(b"\0")[0].decode("ascii"), data[pos:pos + size]))
+    return lumps
+
+
 def write_wad(path, textures):
     lumps = [(name, miptex(name, img)) for name, img in textures]
+    if Path(path).exists():
+        made = {name.lower() for name, _ in lumps}
+        lumps += [(name, data) for name, data in read_wad(path) if name.lower() not in made]
     body, entries = bytearray(), []
     pos = 12
     for name, data in lumps:
@@ -254,11 +270,12 @@ def write_wad(path, textures):
 
 def main():
     here = Path(__file__).resolve().parent
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else here.parent / "kz_randomizer.wad"
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else here.parent / "crates" / "targets" / "assets" / "kz_randomizer.wad"
     textures = [
         ("KZ_FLOOR", floor_texture()),
         ("KZ_WALL", wall_texture()),
-        ("KZ_BLOCK", block_texture()),
+        ("KZ_BLOCK", block_texture((200, 120, 42), (212, 134, 58), (110, 60, 16), (140, 80, 26))),
+        ("KZ_BHOP", block_texture((40, 135, 200), (58, 150, 214), (14, 62, 108), (24, 86, 140))),
         ("KZ_LADDER", ladder_texture()),
         *special_textures(),
         *char_textures(),
