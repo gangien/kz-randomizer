@@ -1,4 +1,5 @@
 mod app;
+mod env_tab;
 mod hammer;
 mod steam;
 
