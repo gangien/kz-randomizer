@@ -137,7 +137,7 @@ mod tests {
     use super::{build_for, generate, is_valid_map_name, load_command, BuildError, BuildRequest, Built};
     use kz_generators::map_il_generator::MapGenerator;
     use kz_generators::segment::SegmentIndex;
-    use kz_generators::settings::{GameType, InputFlags, InputSettings, Length, MapType, MAX_JUMP_SEGMENTS, MIN_JUMP_SEGMENTS, VERSION};
+    use kz_generators::settings::{GameType, GeneratorType, InputFlags, InputSettings, Length, MapType, MAX_JUMP_SEGMENTS, MIN_JUMP_SEGMENTS, VERSION};
     use kz_map_il::map_il::MapIL;
     use kz_targets::build_dir::BuildDir;
     use kz_targets::compile::{Target, TargetError};
@@ -434,6 +434,43 @@ mod tests {
         }
         for name in ["", "out.map", "../out", "maps\\out", "C:out", "my map"] {
             assert!(!is_valid_map_name(name), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn every_bhop_block_is_written_with_something_that_sends_you_back() {
+        for (game_type, length) in GameType::ALL.into_iter().flat_map(|game_type| Length::ALL.map(|length| (game_type, length))) {
+            let mut request = request(game_type, 1, every_flag(), 1);
+            request.settings.set_length(length);
+            request.settings.jump_segments = game_type.max_jump_segments(length);
+            for generator in GeneratorType::ALL {
+                request.settings.set_generator(generator, generator == GeneratorType::Bhop);
+            }
+            let map_il = generate(&request).unwrap();
+            let blocks: usize = map_il.bhop_chains.iter().map(|chain| chain.blocks.len()).sum();
+            let other_teleporters = map_il.teleport_trigger.len();
+            assert!(blocks >= request.settings.jump_segments as usize * 10);
+
+            let mut map = vec![];
+            if game_type == GameType::CS16 {
+                goldsrc::write_map(&mut map, &map_il).unwrap();
+                let map = String::from_utf8(map).unwrap();
+                let entities: Vec<&str> = map.split("\"classname\" \"").skip(1).collect();
+                let brushes = |class: &str| -> usize {
+                    entities.iter().filter(|entity| entity.starts_with(class)).map(|entity| entity.lines().filter(|line| line.starts_with("( ")).count() / 6).sum()
+                };
+                assert_eq!((brushes("func_door"), brushes("trigger_teleport")), (blocks, blocks + other_teleporters));
+                let with_blocks = entities.iter().filter(|entity| entity.starts_with("func_") || entity.starts_with("trigger_teleport")).count();
+                assert!(with_blocks <= 300, "{length:?}: {with_blocks} entities with blocks");
+                // Much more than there are in a chain, so nobody lands on a block that they made sink themselves
+                assert!(entities.iter().filter(|entity| entity.starts_with("func_door")).count() >= 24);
+            } else {
+                source2::write_vmap(&mut map, &map_il).unwrap();
+                let map = String::from_utf8(map).unwrap();
+                let count = |text: &str| map.matches(text).count();
+                assert_eq!(count("\"classname\" \"string\" \"trigger_teleport\""), blocks + other_teleporters);
+                assert_eq!((count("\"inputName\" \"string\" \"Enable\""), count("\"inputName\" \"string\" \"Disable\"")), (blocks, blocks));
+            }
         }
     }
 }

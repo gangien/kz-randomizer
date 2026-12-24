@@ -27,6 +27,13 @@ pub struct JumpRules {
 
     pub stamina_jump_cost: f64,
     pub stamina_land_cost: f64,
+    // How much of it comes back in a second
+    pub stamina_recovery: f64,
+
+    // CS 1.6 calls this fuser2. For so many seconds after a jump, landing and jumping again is slower and lower:
+    // by this part of the speed for each second that's left.
+    pub jump_penalty_time: f64,
+    pub jump_penalty: f64,
 
     pub tick_rate: f64,
 }
@@ -58,6 +65,9 @@ impl JumpRules {
             bhop_speed_cap: Some(1.2 * 250.0),
             stamina_jump_cost: 0.0,
             stamina_land_cost: 0.0,
+            stamina_recovery: 0.0,
+            jump_penalty_time: 1.315789,
+            jump_penalty: 0.19,
             tick_rate: 100.0,
         }
     }
@@ -80,6 +90,9 @@ impl JumpRules {
             bhop_speed_cap: None,
             stamina_jump_cost: 0.08,
             stamina_land_cost: 0.05,
+            stamina_recovery: 60.0,
+            jump_penalty_time: 0.0,
+            jump_penalty: 0.0,
             tick_rate: 64.0,
         }
     }

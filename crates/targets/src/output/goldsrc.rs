@@ -5,7 +5,7 @@ use std::path::Path;
 use std::collections::BTreeSet;
 
 use kz_map_il::geometry::{Dimension, Point};
-use kz_map_il::map_il::{Block, BlockType, Direction, Ladder, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
+use kz_map_il::map_il::{BhopChain, Block, BlockType, Direction, Ladder, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 
 
 // The clock and both buttons are all at 0 0 0 in it: the middle of their bottom edge, against the wall
@@ -21,9 +21,25 @@ const FACE_PIECE: i32 = 240;
 const TALL_SIDE: i32 = 256;
 const TALL_SIDE_SCALES: [i32; 5] = [1, 2, 4, 8, 16];
 
+// A bhop block is a door that goes down when someone lands on it, with a teleporter inside that it takes them to. That's
+// after 0.35 seconds, so it hardly moves for a player who hops on. It stays down long enough for a second jump on the same
+// block to end in the teleporter, and is back up after 1.5 seconds.
+const BHOP_SPEED: i32 = 40;
+const BHOP_SINKS: i32 = 16;
+const BHOP_WAIT: &str = "0.7";
+// How far below the top of the block the teleporter is, and how high it is. It never sticks out below the block.
+const BHOP_TELEPORT_DEPTH: i32 = 14;
+const BHOP_TELEPORT_HEIGHT: i32 = 6;
+
+// Every entity with blocks counts as a model, and the game stops with an error when a map and everything else in the game
+// have more than 512 of them. The game needs about 175 for its weapons and players, and plugins can have some too.
+const MAX_BLOCK_ENTITIES: usize = 300;
+const MIN_BHOP_DOORS: usize = 16;
+
 // How much to stretch the textures on tall sides, so the lightmaps fit
 fn tall_side_scale(map_il: &MapIL) -> i32 {
-    let fits = |scale: &i32| map_il.blocks.iter().chain(&map_il.jump_blocks).map(|block| lightmap_size(block, *scale)).sum::<i32>() <= MAX_LIGHTMAP;
+    let all_blocks = || map_il.blocks.iter().chain(&map_il.jump_blocks).chain(map_il.bhop_chains.iter().flat_map(|chain| &chain.blocks));
+    let fits = |scale: &i32| all_blocks().map(|block| lightmap_size(block, *scale)).sum::<i32>() <= MAX_LIGHTMAP;
     TALL_SIDE_SCALES.into_iter().find(fits).unwrap_or(TALL_SIDE_SCALES[TALL_SIDE_SCALES.len() - 1])
 }
 
@@ -232,14 +248,62 @@ fn write_teleport_trigger(w: &mut impl Write, trigger: &TeleportTrigger) -> io::
     Ok(())
 }
 
-fn write_teleport_destination(w: &mut impl Write, destination: &TeleportDestination) -> io::Result<()> {
+fn write_teleport_destination(w: &mut impl Write, destination: &TeleportDestination, yaw: i32) -> io::Result<()> {
     writeln!(w, "{{")?;
     writeln!(w, r#""classname" "info_teleport_destination""#)?;
     writeln!(w, r#""targetname" "{}""#, destination.name)?;
     writeln!(w, r#""origin" "{} {} {}""#, destination.origin.x, destination.origin.y, destination.origin.z)?;
-    writeln!(w, r#""angles" "0 90 0""#)?;
+    writeln!(w, r#""angles" "0 {yaw} 0""#)?;
     writeln!(w, r#"}}"#)?;
 
+    Ok(())
+}
+
+// How many entities in this part of a .map file have blocks
+fn block_entities(map: &[u8]) -> usize {
+    map.split(|byte| *byte == b'\n').filter(|line| line.starts_with(br#""classname" "func_"#) || line.starts_with(br#""classname" "trigger_teleport"#)).count()
+}
+
+// Every block gets its own door, unless that's too many entities. Then blocks that are far from each other move together,
+// which someone only notices if another player is on one of the others at the same time.
+fn write_bhop_chains(w: &mut impl Write, chains: &[BhopChain], other_entities: usize, tall_side_scale: i32) -> io::Result<()> {
+    let blocks: Vec<&Block> = chains.iter().flat_map(|chain| &chain.blocks).collect();
+    let doors = MAX_BLOCK_ENTITIES.saturating_sub(other_entities + chains.len()).max(MIN_BHOP_DOORS).min(blocks.len());
+    for door in 0..doors {
+        let together: Vec<&Block> = blocks.iter().copied().skip(door).step_by(doors).collect();
+        let bottom = together.iter().map(|block| block.origin.z).min().unwrap();
+        let top = together.iter().map(|block| block.origin.z + block.size.d).max().unwrap();
+        writeln!(w, "{{")?;
+        writeln!(w, r#""classname" "func_door""#)?;
+        writeln!(w, r#""zhlt_lightflags" "0""#)?;
+        // Down
+        writeln!(w, r#""angles" "90 0 0""#)?;
+        writeln!(w, r#""speed" "{BHOP_SPEED}""#)?;
+        // A door moves by its own height, except for this much
+        writeln!(w, r#""lip" "{}""#, top - bottom - BHOP_SINKS)?;
+        writeln!(w, r#""wait" "{BHOP_WAIT}""#)?;
+        for block in together {
+            write_block(w, block, tall_side_scale)?;
+        }
+        writeln!(w, "}}")?;
+    }
+
+    for chain in chains {
+        writeln!(w, "{{")?;
+        writeln!(w, r#""classname" "trigger_teleport""#)?;
+        writeln!(w, r#""target" "{}""#, chain.start.name)?;
+        for block in &chain.blocks {
+            let z = block.origin.z + block.size.d - BHOP_TELEPORT_DEPTH - BHOP_TELEPORT_HEIGHT;
+            write_block(w, &Block {
+                block_type: BlockType::Trigger,
+                origin: Point { z, ..block.origin },
+                size: Dimension { d: BHOP_TELEPORT_HEIGHT, ..block.size },
+                group_id: block.group_id.clone(),
+            }, 1)?;
+        }
+        writeln!(w, "}}")?;
+        write_teleport_destination(w, &chain.start, chain.yaw)?;
+    }
     Ok(())
 }
 
@@ -260,7 +324,10 @@ pub fn to_map_file(map_il: &MapIL, filename: impl AsRef<Path>) -> io::Result<()>
 
 pub fn write_map(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
     write_header(w)?;
-    write_contents(w, map_il)
+    let mut contents = vec![];
+    write_contents(&mut contents, map_il)?;
+    w.write_all(&contents)?;
+    write_bhop_chains(w, &map_il.bhop_chains, block_entities(&contents), tall_side_scale(map_il))
 }
 
 fn write_contents(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
@@ -321,7 +388,7 @@ fn write_contents(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
     }
 
     for teleport_destination in &map_il.teleport_destination {
-        write_teleport_destination(w, teleport_destination)?;
+        write_teleport_destination(w, teleport_destination, 90)?;
     }
 
     if let (Some(clock), Some(start), Some(end)) = (map_il.timer_clock, map_il.timer_start, map_il.timer_end) {
@@ -363,5 +430,106 @@ mod tests {
         let map = String::from_utf8(map).unwrap();
         let scales: Vec<&str> = map.lines().filter(|line| line.starts_with("( ")).map(|line| line.rsplit(' ').next().unwrap()).collect();
         assert_eq!(scales, ["1", "1", "4", "4", "4", "4"]);
+    }
+
+    // Chains of a few blocks each, in different places
+    fn bhop_map(chains: i32, blocks: i32) -> MapIL {
+        let bhop_chains = (0..chains).map(|chain| BhopChain {
+            blocks: (0..blocks).map(|i| Block {
+                block_type: BlockType::Bhop,
+                origin: Point { x: i * 128, y: chain * 128, z: 100 + i * 4 },
+                size: Dimension { w: 64, h: 64, d: 24 },
+                group_id: "0".to_string(),
+            }).collect(),
+            start: TeleportDestination { name: format!("chain{chain}"), origin: Point { x: -128, y: chain * 128, z: 140 } },
+            yaw: chain % 360,
+        }).collect();
+        MapIL { bhop_chains, ..MapIL::default() }
+    }
+
+    // The lines of every entity of this class
+    fn entities(map_il: &MapIL, class: &str) -> Vec<Vec<String>> {
+        let mut map = vec![];
+        write_map(&mut map, map_il).unwrap();
+        String::from_utf8(map).unwrap().split("\n{\n\"classname\"").skip(1).filter(|entity| entity.starts_with(&format!(" \"{class}\"")))
+            .map(|entity| entity.lines().map(String::from).collect()).collect()
+    }
+
+    fn value<'a>(entity: &'a [String], key: &str) -> &'a str {
+        let start = format!("\"{key}\" \"");
+        entity.iter().find_map(|line| line.strip_prefix(&start)).unwrap().trim_end_matches('"')
+    }
+
+    // The lowest and highest z of each brush
+    fn heights(entity: &[String]) -> Vec<(i32, i32)> {
+        let faces: Vec<&String> = entity.iter().filter(|line| line.starts_with("( ")).collect();
+        faces.chunks(6).map(|brush| {
+            let z = |face: &str| face.split(' ').nth(3).unwrap().parse::<i32>().unwrap();
+            (z(brush[1]), z(brush[0]))
+        }).collect()
+    }
+
+    #[test]
+    fn a_bhop_block_sinks_into_a_teleporter() {
+        let map_il = bhop_map(2, 3);
+        let doors = entities(&map_il, "func_door");
+        assert_eq!(doors.len(), 6);
+        for (door, block) in doors.iter().zip(map_il.bhop_chains.iter().flat_map(|chain| &chain.blocks)) {
+            assert_eq!(heights(door), [(block.origin.z, block.origin.z + 24)]);
+            assert_eq!(["angles", "speed", "lip", "wait"].map(|key| value(door, key)), ["90 0 0", "40", "8", "0.7"]);
+            // Players open a door with a name in another way
+            assert!(!door.iter().any(|line| line.starts_with("\"targetname\"")));
+        }
+
+        let teleporters = entities(&map_il, "trigger_teleport");
+        let destinations = entities(&map_il, "info_teleport_destination");
+        assert_eq!((teleporters.len(), destinations.len()), (2, 2));
+        for (i, chain) in map_il.bhop_chains.iter().enumerate() {
+            assert_eq!(value(&teleporters[i], "target"), chain.start.name);
+            // Inside the block when it's up, and at the feet of someone on it when it's down
+            let inside: Vec<(i32, i32)> = chain.blocks.iter().map(|block| (block.origin.z + 4, block.origin.z + 10)).collect();
+            assert_eq!(heights(&teleporters[i]), inside);
+            assert_eq!(value(&destinations[i], "targetname"), chain.start.name);
+            assert_eq!(value(&destinations[i], "angles"), format!("0 {} 0", chain.yaw));
+        }
+    }
+
+    #[test]
+    fn bhop_blocks_are_quick_enough_and_not_too_quick() {
+        let until_teleport = BHOP_TELEPORT_DEPTH as f64 / BHOP_SPEED as f64;
+        assert!((0.3..=0.5).contains(&until_teleport));
+        // Someone who jumps again just before that comes down on it while the teleporter is still open. The longest jump in
+        // CS 1.6 takes 0.68 seconds, and 0.07 more to fall as far as the block has.
+        let closes = (BHOP_SINKS as f64 / BHOP_SPEED as f64) * 2.0 + BHOP_WAIT.parse::<f64>().unwrap() - until_teleport;
+        assert!(closes > until_teleport + 0.68 + 0.07, "{closes}");
+        assert!(BHOP_SINKS > BHOP_TELEPORT_DEPTH);
+    }
+
+    #[test]
+    fn a_map_never_has_too_many_entities_for_bhop_blocks() {
+        for (chains, blocks, doors) in [(5, 8, 40), (40, 7, 260), (150, 7, 150), (290, 5, MIN_BHOP_DOORS)] {
+            let map_il = bhop_map(chains, blocks);
+            let entities = entities(&map_il, "func_door");
+            assert_eq!(entities.len(), doors);
+            // All blocks are still there, and every door goes down as far as when it's one block
+            assert_eq!(entities.iter().map(|door| heights(door).len()).sum::<usize>(), (chains * blocks) as usize);
+            for door in &entities {
+                let heights = heights(door);
+                let height = heights.iter().map(|h| h.1).max().unwrap() - heights.iter().map(|h| h.0).min().unwrap();
+                assert_eq!(height - value(door, "lip").parse::<i32>().unwrap(), BHOP_SINKS);
+            }
+        }
+    }
+
+    #[test]
+    fn everything_with_blocks_counts_as_an_entity() {
+        let entities = br#"
+"classname" "func_wall"
+"classname" "info_teleport_destination"
+"classname" "trigger_teleport"
+"classname" "func_ladder"
+"classname" "trigger_relay"
+"#;
+        assert_eq!(block_entities(entities), 3);
     }
 }

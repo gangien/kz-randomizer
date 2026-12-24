@@ -84,13 +84,15 @@ impl TryFrom<u8> for Length {
 #[repr(u32)]
 pub enum GeneratorType {
     Wander = 0, Column = 1, Rhythm = 2, Tree = 3, Evolve = 4, Chunks = 5, Wfc = 6, Mission = 7, Ghost = 8,
+    Bhop = 10,
 }
 
 impl GeneratorType {
-    pub const ALL: [GeneratorType; 9] = [
+    pub const ALL: [GeneratorType; 10] = [
         GeneratorType::Wander, GeneratorType::Column, GeneratorType::Rhythm,
         GeneratorType::Tree, GeneratorType::Evolve, GeneratorType::Chunks,
         GeneratorType::Wfc, GeneratorType::Mission, GeneratorType::Ghost,
+        GeneratorType::Bhop,
     ];
 
     fn every_bit() -> u32 {
@@ -321,7 +323,7 @@ mod tests {
     #[test]
     fn new_settings_survive_base64() {
         let settings = InputSettings::new(GameType::CS16, MapType::Simple, 0, 1, 1 << InputFlags::EmbedTextures as u32).unwrap();
-        assert_eq!(InputSettings { major: 1, minor: 2, revision: 3, build: 0, ..settings }.to_base64(), "R0EEAAAAAQABAgMAAf8BAAA");
+        assert_eq!(InputSettings { major: 1, minor: 2, revision: 3, build: 0, generators: 0x1ff, ..settings }.to_base64(), "R0EEAAAAAQABAgMAAf8BAAA");
 
         let settings = InputSettings::new(GameType::CS2KZ, MapType::Mixed, 7, 5, 1 << InputFlags::EmbedTextures as u32).unwrap();
         let copy = InputSettings::from_base64(&settings.to_base64()).unwrap();
@@ -373,9 +375,12 @@ mod tests {
     #[test]
     fn generators_keep_their_bits() {
         let bits = GeneratorType::ALL.map(|generator| (format!("{generator:?}"), generator as u32));
-        let saved = ["Wander", "Column", "Rhythm", "Tree", "Evolve", "Chunks", "Wfc", "Mission", "Ghost"];
-        for (i, name) in saved.into_iter().enumerate() {
-            assert!(bits.contains(&(name.to_string(), i as u32)), "old settings strings have {name} at bit {i}");
+        let saved = [
+            ("Wander", 0), ("Column", 1), ("Rhythm", 2), ("Tree", 3), ("Evolve", 4), ("Chunks", 5), ("Wfc", 6), ("Mission", 7), ("Ghost", 8),
+            ("Bhop", 10),
+        ];
+        for (name, i) in saved {
+            assert!(bits.contains(&(name.to_string(), i)), "old settings strings have {name} at bit {i}");
         }
     }
 

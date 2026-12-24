@@ -39,7 +39,9 @@ fn check_blocks(map_il: &MapIL, segments: &[Segment]) -> Result<(), String> {
 
     let zones = map_il.start_zone.iter().chain(&map_il.end_zone).map(|b| ("timer zone", b.origin, b.size, &b.group_id));
 
-    for (what, origin, size, group_id) in blocks.chain(ladders).chain(texts).chain(teleporters).chain(zones) {
+    let bhop_blocks = map_il.bhop_chains.iter().flat_map(|c| &c.blocks).map(|b| ("bhop block", b.origin, b.size, &b.group_id));
+
+    for (what, origin, size, group_id) in blocks.chain(ladders).chain(texts).chain(teleporters).chain(zones).chain(bhop_blocks) {
         let room = rooms.get(group_id).ok_or_else(|| format!("a {what} belongs to room {group_id}, which doesn't exist"))?;
         if !room.contains(&Bounds::new(origin, size)) {
             return Err(format!("a {what} is outside room {group_id}, at {} {} {}", origin.x, origin.y, origin.z));
@@ -50,7 +52,7 @@ fn check_blocks(map_il: &MapIL, segments: &[Segment]) -> Result<(), String> {
 
 fn check_points(map_il: &MapIL, segments: &[Segment]) -> Result<(), String> {
     let spawns = map_il.spawns.iter().map(|s| ("spawn point", s.origin));
-    let destinations = map_il.teleport_destination.iter().map(|d| ("teleport destination", d.origin));
+    let destinations = map_il.teleport_destination.iter().chain(map_il.bhop_chains.iter().map(|c| &c.start)).map(|d| ("teleport destination", d.origin));
     let timer = [map_il.timer_clock, map_il.timer_start, map_il.timer_end].into_iter().flatten().map(|p| ("part of the timer", p));
 
     for (what, point) in spawns.chain(destinations).chain(timer).chain([("sky light", map_il.env_light)]) {
@@ -64,7 +66,7 @@ fn check_points(map_il: &MapIL, segments: &[Segment]) -> Result<(), String> {
 
 fn check_teleporters(map_il: &MapIL) -> Result<(), String> {
     let mut names: HashSet<&str> = HashSet::new();
-    for destination in &map_il.teleport_destination {
+    for destination in map_il.teleport_destination.iter().chain(map_il.bhop_chains.iter().map(|c| &c.start)) {
         if !names.insert(&destination.name) {
             return Err(format!("two teleport destinations are called {}", destination.name));
         }
@@ -105,7 +107,7 @@ mod tests {
     use super::*;
     use crate::map_il_generator::MapGenerator;
     use crate::segment::{SegmentDimension, SegmentPoint};
-    use kz_map_il::map_il::{Block, BlockType, Direction, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
+    use kz_map_il::map_il::{BhopChain, Block, BlockType, Direction, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
     use crate::settings::{GameType, InputFlags, InputSettings, MapType};
 
     // Two rooms side by side, with one of everything the check looks at
@@ -136,6 +138,11 @@ mod tests {
         map_il.teleport_destination.push(TeleportDestination { name: "second".to_string(), origin: rooms[1].player_start });
         map_il.timer_clock = Some(rooms[0].player_start);
         map_il.start_zone = Some(block.clone());
+        map_il.bhop_chains.push(BhopChain {
+            blocks: vec![block.clone()],
+            start: TeleportDestination { name: "chain".to_string(), origin: rooms[0].player_start },
+            yaw: 0,
+        });
         map_il.jump_blocks.push(block);
         (map_il, rooms)
     }
@@ -166,6 +173,8 @@ mod tests {
         assert_eq!(error_after(|map, _| map.text_blocks[0].origin.y = -1), "a text block is outside room 0, at 100 -1 32");
         assert_eq!(error_after(|map, _| map.teleport_trigger[0].block.origin.z = 500), "a teleporter is outside room 0, at 100 100 500");
         assert_eq!(error_after(|map, _| map.start_zone.as_mut().unwrap().origin.y = -1), "a timer zone is outside room 0, at 100 -1 32");
+        assert_eq!(error_after(|map, _| map.bhop_chains[0].blocks[0].origin.y = -1), "a bhop block is outside room 0, at 100 -1 32");
+        assert_eq!(error_after(|map, _| map.bhop_chains[0].start.origin.z = 600), "a teleport destination is outside every room, at 96 96 600");
         assert_eq!(error_after(|map, _| map.spawns[0].origin.z = 600), "a spawn point is outside every room, at 96 96 600");
         assert_eq!(error_after(|map, _| map.timer_clock = Some(Point { x: 0, y: 0, z: -1 })), "a part of the timer is outside every room, at 0 0 -1");
     }
@@ -174,5 +183,6 @@ mod tests {
     fn teleporters_have_to_lead_to_one_place() {
         assert_eq!(error_after(|map, _| map.teleport_trigger[0].destination = "third".to_string()), "a teleporter leads to third, which doesn't exist");
         assert_eq!(error_after(|map, _| map.teleport_destination.push(map.teleport_destination[0].clone())), "two teleport destinations are called second");
+        assert_eq!(error_after(|map, _| map.bhop_chains[0].start.name = "second".to_string()), "two teleport destinations are called second");
     }
 }

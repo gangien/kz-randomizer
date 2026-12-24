@@ -5,7 +5,7 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use kz_map_il::geometry::{Dimension, Point};
-use kz_map_il::map_il::{Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
+use kz_map_il::map_il::{BhopChain, Block, BlockType, Direction, MapIL, SpawnPoint, TeleportDestination, TeleportTrigger, TextBlock};
 
 struct Material {
     path: &'static str,
@@ -27,8 +27,15 @@ const SKY: &str = "materials/skybox/sky_de_dust2.vmat";
 
 const WHITE: &str = "255 255 255 255";
 const JUMP_TINT: &str = "255 160 60 255";
+const BHOP_TINT: &str = "90 170 255 255";
 const START_TINT: &str = "60 220 90 255";
 const END_TINT: &str = "230 60 60 255";
+
+// Landing on a bhop block opens the teleporter on it after this many seconds, when someone who hops on is long gone. It
+// closes again after a second jump on the same block would have ended.
+const BHOP_TELEPORT_OPENS: &str = "0.35";
+const BHOP_TELEPORT_CLOSES: &str = "1.25";
+const BHOP_TRIGGER_HEIGHT: i32 = 8;
 
 // Don't move, and use activates
 const BUTTON_FLAGS: &str = "1025";
@@ -61,6 +68,14 @@ const HALF_EDGE_CORNERS: [usize; 24] = [1, 0, 5, 1, 2, 5, 1, 6, 3, 4, 6, 3, 7, 6
 const NEXT_HALF_EDGES: [usize; 24] = [2, 19, 4, 7, 21, 14, 1, 11, 10, 23, 12, 15, 17, 6, 9, 3, 18, 8, 20, 13, 22, 0, 16, 5];
 const HALF_EDGE_FACES: [usize; 24] = [0, 5, 0, 3, 0, 4, 5, 3, 1, 4, 1, 3, 1, 5, 4, 3, 2, 1, 2, 5, 2, 0, 2, 4];
 const FACE_HALF_EDGES: [usize; 6] = [21, 17, 22, 15, 14, 6];
+
+// Something an entity does to another one when something happens to it
+struct Connection<'a> {
+    output: &'a str,
+    target: &'a str,
+    input: &'a str,
+    delay: &'a str,
+}
 
 struct FaceAxes {
     normal: [f64; 3],
@@ -172,14 +187,28 @@ impl<W: Write> Dmx<W> {
         self.value("editorOnly", "bool", 0)
     }
 
-    fn properties(&mut self, properties: &[(&str, String)]) -> io::Result<()> {
+    fn properties(&mut self, properties: &[(&str, String)], connections: &[Connection]) -> io::Result<()> {
         self.open("relayPlugData", "DmePlugList")?;
         self.list("names", "string_array", [""; 0])?;
         self.list("dataTypes", "int_array", [0; 0])?;
         self.list("plugTypes", "int_array", [0; 0])?;
         self.list("descriptions", "string_array", [""; 0])?;
         self.close()?;
-        self.empty_items("connectionsData")?;
+        self.open_items("connectionsData")?;
+        for connection in connections {
+            self.open_item("DmeConnectionData")?;
+            self.value("outputName", "string", connection.output)?;
+            // The target is found by its name
+            self.value("targetType", "int", 7)?;
+            self.value("targetName", "string", connection.target)?;
+            self.value("inputName", "string", connection.input)?;
+            self.value("overrideParam", "string", "")?;
+            self.value("delay", "float", connection.delay)?;
+            // Always
+            self.value("timesToFire", "int", -1)?;
+            self.close()?;
+        }
+        self.close_items()?;
         self.open("entity_properties", "EditGameClassProps")?;
         for (name, value) in properties {
             self.value(name, "string", value)?;
@@ -188,10 +217,12 @@ impl<W: Write> Dmx<W> {
     }
 
     fn entity(&mut self, class: &str, origin: [f64; 3], angles: &str, properties: &[(&str, String)], mesh: Option<&Block>) -> io::Result<()> {
-        self.entity_of(class, origin, angles, properties, mesh.map(|block| (block, material(block))))
+        self.entity_of(class, origin, angles, properties, mesh.map(|block| (block, material(block))), &[])
     }
 
-    fn entity_of(&mut self, class: &str, origin: [f64; 3], angles: &str, properties: &[(&str, String)], mesh: Option<(&Block, &Material)>) -> io::Result<()> {
+    fn entity_of(
+        &mut self, class: &str, origin: [f64; 3], angles: &str, properties: &[(&str, String)], mesh: Option<(&Block, &Material)>, connections: &[Connection],
+    ) -> io::Result<()> {
         self.open_item("CMapEntity")?;
         self.node_ids()?;
         self.open_items("children")?;
@@ -202,7 +233,7 @@ impl<W: Write> Dmx<W> {
         self.variables()?;
         let mut all = vec![("classname", class.to_string())];
         all.extend_from_slice(properties);
-        self.properties(&all)?;
+        self.properties(&all, connections)?;
         self.value("hitNormal", "vector3", "0 0 1")?;
         self.value("isProceduralEntity", "bool", 0)?;
         self.transform(&vector(origin), angles)?;
@@ -319,7 +350,8 @@ fn material(block: &Block) -> &'static Material {
 
 fn tint(block: &Block) -> &'static str {
     match block.block_type {
-        BlockType::Jump | BlockType::Bhop => JUMP_TINT,
+        BlockType::Jump => JUMP_TINT,
+        BlockType::Bhop => BHOP_TINT,
         BlockType::StartPad => START_TINT,
         BlockType::EndPad => END_TINT,
         _ => WHITE,
@@ -338,6 +370,36 @@ fn write_teleport_trigger(dmx: &mut Dmx<impl Write>, trigger: &TeleportTrigger) 
         ("spawnflags", "1".into()),
         ("StartDisabled", "0".into()),
     ], Some(&trigger.block))
+}
+
+// Each block has a trigger on top, and a teleporter in the same place that's only open for a moment. The blocks don't move.
+fn write_bhop_chain(dmx: &mut Dmx<impl Write>, chain: &BhopChain) -> io::Result<()> {
+    for (i, block) in chain.blocks.iter().enumerate() {
+        dmx.mesh(block, false)?;
+        let on_top = Block {
+            block_type: BlockType::Trigger,
+            origin: Point { z: block.origin.z + block.size.d, ..block.origin },
+            size: Dimension { d: BHOP_TRIGGER_HEIGHT, ..block.size },
+            group_id: block.group_id.clone(),
+        };
+        let origin = center(on_top.origin, on_top.size);
+        let teleporter = format!("{}_block{i}", chain.start.name);
+        dmx.entity_of("trigger_multiple", origin, "0 0 0", &[
+            ("spawnflags", "1".into()),
+            ("StartDisabled", "0".into()),
+            ("wait", "0".into()),
+        ], Some((&on_top, &TRIGGER_MATERIAL)), &[
+            Connection { output: "OnStartTouch", target: &teleporter, input: "Enable", delay: BHOP_TELEPORT_OPENS },
+            Connection { output: "OnStartTouch", target: &teleporter, input: "Disable", delay: BHOP_TELEPORT_CLOSES },
+        ])?;
+        dmx.entity("trigger_teleport", origin, "0 0 0", &[
+            ("targetname", teleporter),
+            ("target", chain.start.name.clone()),
+            ("spawnflags", "1".into()),
+            ("StartDisabled", "1".into()),
+        ], Some(&on_top))?;
+    }
+    write_teleport_destination(dmx, &chain.start, chain.yaw)
 }
 
 // The CS2KZ plugin finds a zone by its name. The pad only shows where it is, so it isn't solid.
@@ -385,9 +447,9 @@ fn write_timer(dmx: &mut Dmx<impl Write>, start: Point, stop: Point) -> io::Resu
     ], None)
 }
 
-fn write_teleport_destination(dmx: &mut Dmx<impl Write>, destination: &TeleportDestination) -> io::Result<()> {
+fn write_teleport_destination(dmx: &mut Dmx<impl Write>, destination: &TeleportDestination, yaw: i32) -> io::Result<()> {
     let origin = [destination.origin.x as f64, destination.origin.y as f64, destination.origin.z as f64];
-    dmx.entity("info_teleport_destination", origin, "0 90 0", &[("targetname", destination.name.clone())], None)
+    dmx.entity("info_teleport_destination", origin, &format!("0 {yaw} 0"), &[("targetname", destination.name.clone())], None)
 }
 
 // The way a line of text runs on a face, seen from in front of it, and the yaw that points it that way
@@ -463,7 +525,7 @@ fn write_text_background(dmx: &mut Dmx<impl Write>, first: &TextBlock, message: 
         }
     }
     let block = Block { block_type: BlockType::Structure, origin, size, group_id: first.group_id.clone() };
-    dmx.entity_of("func_brush", center(origin, size), "0 0 0", &[("Solidity", "1".into())], Some((&block, &TEXT_BACKGROUND_MATERIAL)))
+    dmx.entity_of("func_brush", center(origin, size), "0 0 0", &[("Solidity", "1".into())], Some((&block, &TEXT_BACKGROUND_MATERIAL)), &[])
 }
 
 struct Room {
@@ -523,7 +585,7 @@ pub fn write_vmap(w: &mut impl Write, map_il: &MapIL) -> io::Result<()> {
         ("baked_light_index_max", "256".into()),
         ("max_lightmap_resolution", "0".into()),
         ("lightmap_queries", "1".into()),
-    ])?;
+    ], &[])?;
     dmx.value("nextDecalID", "int", 0)?;
     dmx.value("fixupEntityNames", "bool", 1)?;
     dmx.value("mapUsageType", "string", "standard")?;
@@ -579,7 +641,10 @@ fn write_world(dmx: &mut Dmx<impl Write>, map_il: &MapIL) -> io::Result<()> {
         write_teleport_trigger(dmx, trigger)?;
     }
     for destination in &map_il.teleport_destination {
-        write_teleport_destination(dmx, destination)?;
+        write_teleport_destination(dmx, destination, 90)?;
+    }
+    for chain in &map_il.bhop_chains {
+        write_bhop_chain(dmx, chain)?;
     }
     if let Some(zone) = &map_il.start_zone {
         write_timer_zone(dmx, zone, "timer_startzone", BlockType::StartPad)?;
@@ -690,5 +755,43 @@ mod tests {
         assert_eq!(text_width("i", 16), 4);
         // Not in the font's list, so it gets the most room
         assert_eq!(text_width("é", 16), text_width("W", 16));
+    }
+
+    #[test]
+    fn a_bhop_block_opens_its_teleporter_for_a_moment() {
+        let block = |x| Block {
+            block_type: BlockType::Bhop, origin: Point { x, y: 0, z: 100 }, size: Dimension { w: 64, h: 48, d: 24 }, group_id: "0".to_string(),
+        };
+        let start = TeleportDestination { name: "chain".to_string(), origin: Point { x: -128, y: 0, z: 140 } };
+        let map_il = MapIL { bhop_chains: vec![BhopChain { blocks: vec![block(0), block(128)], start, yaw: 45 }], ..MapIL::default() };
+        let mut map = vec![];
+        write_vmap(&mut map, &map_il).unwrap();
+        let map = String::from_utf8(map).unwrap();
+        let entities: Vec<&str> = map.split("\"CMapEntity\"").collect();
+        let of = |class: &str| -> Vec<&str> {
+            entities.iter().filter(|entity| entity.contains(&format!("\"classname\" \"string\" \"{class}\""))).copied().collect()
+        };
+
+        let (triggers, teleporters, destinations) = (of("trigger_multiple"), of("trigger_teleport"), of("info_teleport_destination"));
+        assert_eq!((triggers.len(), teleporters.len(), destinations.len()), (2, 2, 1));
+        for (i, x) in [(0, 32), (1, 160)] {
+            let connections: Vec<&str> = triggers[i].split("\"DmeConnectionData\"").skip(1).collect();
+            assert_eq!(connections.len(), 2);
+            for (connection, (input, delay)) in connections.iter().zip([("Enable", "0.35"), ("Disable", "1.25")]) {
+                assert!(connection.contains("\"outputName\" \"string\" \"OnStartTouch\""));
+                assert!(connection.contains(&format!("\"targetName\" \"string\" \"chain_block{i}\"\n\"inputName\" \"string\" \"{input}\"")));
+                assert!(connection.contains(&format!("\"delay\" \"float\" \"{delay}\"\n\"timesToFire\" \"int\" \"-1\"")));
+            }
+            for entity in [triggers[i], teleporters[i]] {
+                assert!(entity.contains(&format!("\"origin\" \"vector3\" \"{x} 24 128\"")), "it's not on top of the block");
+            }
+            assert!(triggers[i].contains("\"StartDisabled\" \"string\" \"0\"") && !triggers[i].contains("\"targetname\""));
+            for property in [format!("\"targetname\" \"string\" \"chain_block{i}\""), "\"target\" \"string\" \"chain\"".to_string(), "\"StartDisabled\" \"string\" \"1\"".to_string()] {
+                assert!(teleporters[i].contains(&property), "{property}");
+            }
+        }
+        assert!(destinations[0].contains("\"angles\" \"qangle\" \"0 45 0\""));
+        // The blocks themselves
+        assert_eq!(map.matches(&format!("\"tintColor\" \"color\" \"{BHOP_TINT}\"")).count(), 2);
     }
 }
